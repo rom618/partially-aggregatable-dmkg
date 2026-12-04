@@ -68,6 +68,7 @@ use rand::SeedableRng;
 use rand_chacha::ChaCha20Rng;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs::OpenOptions;
+use std::hint::black_box;
 use std::io::Write as _;
 use std::marker::PhantomData;
 use std::path::Path;
@@ -198,7 +199,8 @@ struct Compute {
     deal_ms: f64,
     verify_ms: f64,
     complaint_ms: f64,
-    keygen_ms: f64,
+    keygen_party_ms: f64,
+    keygen_committee_ms: Option<f64>,
 }
 
 /// Outcome / correctness metrics for one run.
@@ -249,6 +251,7 @@ struct Env {
     n: usize,
     degree: usize,
     samples: usize,
+    committee_keygen: bool,
     /// SCRAPE Radix2 domain size: `next_power_of_two(n)`. Real participants are
     /// `0..n`; slots `n..domain_size` are padding with throwaway keys, used only
     /// by the z layer of the aggregatable protocols.
@@ -277,6 +280,7 @@ impl Env {
         n: usize,
         degree: usize,
         samples: usize,
+        committee_keygen: bool,
         malice: BTreeMap<usize, Layer>,
         rng: &mut ChaCha20Rng,
     ) -> Result<Self, String> {
@@ -337,6 +341,7 @@ impl Env {
             n,
             degree,
             samples,
+            committee_keygen,
             domain_size: m,
             config,
             scheme_pok,
@@ -386,6 +391,10 @@ impl Env {
     fn neutral_count(&self) -> usize {
         self.n.saturating_sub(2).max(1)
     }
+
+    fn committee_keygen_ms<F: FnMut()>(&self, f: F) -> Option<f64> {
+        self.committee_keygen.then(|| ms(best_of(self.samples, f)))
+    }
 }
 
 // ----------------------------------------------------------------------------
@@ -432,6 +441,7 @@ fn run_gurkan(
     let domain = Radix2EvaluationDomain::<Fr>::new(env.domain_size).expect("domain");
     let mut indices = Vec::with_capacity(degree + 1);
     let mut secrets_g2 = Vec::with_capacity(degree + 1);
+    let mut party0_share = None;
     for j in 0..(degree + 1).min(n) {
         let mut node = env.build_node(j);
         if node
@@ -440,6 +450,9 @@ fn run_gurkan(
         {
             indices.push(domain.group_gen.pow([j as u64]));
             secrets_g2.push(node.dealer.accumulated_secret);
+            if j == 0 {
+                party0_share = Some(node.dealer.accumulated_secret);
+            }
         }
     }
     let reconstructed_ok = gurkan_reconstruct_ok(env, c, &indices, &secrets_g2);
@@ -454,7 +467,8 @@ fn run_gurkan(
         let mut node = env.build_node(0);
         let _ = node.receive_transcript_and_decrypt(rng, transcript.clone());
     });
-    let keygen = best_of(samples, || {
+    let keygen_party = best_of(samples, || black_box((party0_share, c)));
+    let keygen_committee = env.committee_keygen_ms(|| {
         gurkan_reconstruct_ok(env, c, &indices, &secrets_g2);
     });
 
@@ -462,7 +476,8 @@ fn run_gurkan(
         deal_ms: ms(deal),
         verify_ms: ms(verify),
         complaint_ms: 0.0, // no complaint phase exists in Gurkan
-        keygen_ms: ms(keygen),
+        keygen_party_ms: ms(keygen_party),
+        keygen_committee_ms: keygen_committee,
     };
     let outcome = Outcome {
         complaints: 0,
@@ -719,7 +734,14 @@ fn run_kalai(
     let complaint = best_of(samples, || {
         resolve(rng);
     });
-    let keygen = best_of(samples, || {
+    let (kalai_xy0, kalai_z0) = kalai_decrypt_for(env, &contributions, &qual, 0);
+    let keygen_party = best_of(samples, || {
+        black_box((
+            kalai_combine(&kalai_xy0, &kalai_z0, &qual),
+            kalai_public_key(&contributions, &qual),
+        ))
+    });
+    let keygen_committee = env.committee_keygen_ms(|| {
         kalai_reconstruct_ok(env, &contributions, &qual);
     });
 
@@ -727,7 +749,8 @@ fn run_kalai(
         deal_ms: ms(deal),
         verify_ms: ms(verify),
         complaint_ms: ms(complaint),
-        keygen_ms: ms(keygen),
+        keygen_party_ms: ms(keygen_party),
+        keygen_committee_ms: keygen_committee,
     };
     let outcome = Outcome {
         complaints,
@@ -768,6 +791,48 @@ fn kalai_payload(contribution: &KalaiContribution) -> usize {
     total
 }
 
+type DecryptedXy = Vec<(JAffine, JAffine)>;
+
+fn kalai_public_key(
+    contributions: &[KalaiContribution],
+    qual: &BTreeSet<usize>,
+) -> (JAffine, JAffine, JAffine) {
+    let (mut a1, mut a2, mut a3) = (J::zero(), J::zero(), J::zero());
+    for &id in qual.iter() {
+        a1 += contributions[id].c1.into_projective();
+        a2 += contributions[id].c2.into_projective();
+        a3 += contributions[id].c3.into_projective();
+    }
+    (a1.into_affine(), a2.into_affine(), a3.into_affine())
+}
+
+fn kalai_decrypt_for(
+    env: &Env,
+    contributions: &[KalaiContribution],
+    qual: &BTreeSet<usize>,
+    j: usize,
+) -> (DecryptedXy, Vec<JAffine>) {
+    let sk = env.jj_elgamal[j].sk;
+    let mut xy = vec![(JAffine::zero(), JAffine::zero()); contributions.len()];
+    let mut z = vec![JAffine::zero(); contributions.len()];
+    for &id in qual.iter() {
+        let rec = contributions[id].xy_enc[j].decrypt(sk);
+        xy[id] = (rec.m_sf, rec.m_sg);
+        z[id] = contributions[id].z_enc[j].decrypt(sk).m_sf;
+    }
+    (xy, z)
+}
+
+fn kalai_combine(xy: &[(JAffine, JAffine)], z: &[JAffine], qual: &BTreeSet<usize>) -> (J, J, J) {
+    let (mut mf, mut mg, mut zf) = (J::zero(), J::zero(), J::zero());
+    for &id in qual.iter() {
+        mf += xy[id].0.into_projective();
+        mg += xy[id].1.into_projective();
+        zf += z[id].into_projective();
+    }
+    (mf, mg, zf)
+}
+
 fn kalai_reconstruct_ok(
     env: &Env,
     contributions: &[KalaiContribution],
@@ -777,29 +842,14 @@ fn kalai_reconstruct_ok(
         return None;
     }
     // Directly-aggregated pk over QUAL.
-    let (mut a1, mut a2, mut a3) = (J::zero(), J::zero(), J::zero());
-    for &id in qual.iter() {
-        a1 += contributions[id].c1.into_projective();
-        a2 += contributions[id].c2.into_projective();
-        a3 += contributions[id].c3.into_projective();
-    }
-    let (agg1, agg2, agg3) = (a1.into_affine(), a2.into_affine(), a3.into_affine());
+    let (agg1, agg2, agg3) = kalai_public_key(contributions, qual);
 
     // Per-receiver aggregated group-element messages over QUAL.
     let mut xy_msgs = Vec::with_capacity(env.n);
     let mut z_mf = Vec::with_capacity(env.n);
     for j in 0..env.n {
-        let sk = env.jj_elgamal[j].sk;
-        let (mut mf, mut mg, mut zf) = (J::zero(), J::zero(), J::zero());
-        for &id in qual.iter() {
-            let rec_xy = contributions[id].xy_enc[j].decrypt(sk);
-            mf += rec_xy.m_sf.into_projective();
-            mg += rec_xy.m_sg.into_projective();
-            zf += contributions[id].z_enc[j]
-                .decrypt(sk)
-                .m_sf
-                .into_projective();
-        }
+        let (xy, z) = kalai_decrypt_for(env, contributions, qual, j);
+        let (mf, mg, zf) = kalai_combine(&xy, &z, qual);
         xy_msgs.push((j + 1, mf.into_affine(), mg.into_affine()));
         z_mf.push((j + 1, zf.into_affine()));
     }
@@ -986,6 +1036,40 @@ fn btsof_payload(contribution: &BtsofContribution) -> usize {
     total
 }
 
+fn btsof_public_key(
+    contributions: &[BtsofContribution],
+    qual: &BTreeSet<usize>,
+) -> (JAffine, JAffine, JAffine) {
+    let (mut a1, mut a2, mut a3) = (J::zero(), J::zero(), J::zero());
+    for &id in qual.iter() {
+        a1 += contributions[id].c1.into_projective();
+        a2 += contributions[id].c2.into_projective();
+        a3 += contributions[id].c3.into_projective();
+    }
+    (a1.into_affine(), a2.into_affine(), a3.into_affine())
+}
+
+fn btsof_decrypt_for(
+    env: &Env,
+    contributions: &[BtsofContribution],
+    qual: &BTreeSet<usize>,
+    j: usize,
+) -> (DecryptedXy, Vec<JAffine>) {
+    let sk = env.jj_elgamal[j].sk;
+    let mut xy = vec![(JAffine::zero(), JAffine::zero()); contributions.len()];
+    let mut z = vec![JAffine::zero(); contributions.len()];
+    for &id in qual.iter() {
+        let rec = contributions[id].xy_enc[j].decrypt(sk);
+        xy[id] = (rec.m_sf, rec.m_sg);
+        z[id] = contributions[id].z.enc[j].0.decrypt(sk);
+    }
+    (xy, z)
+}
+
+fn btsof_combine(xy: &[(JAffine, JAffine)], z: &[JAffine], qual: &BTreeSet<usize>) -> (J, J, J) {
+    kalai_combine(xy, z, qual)
+}
+
 fn btsof_reconstruct_ok(
     env: &Env,
     contributions: &[BtsofContribution],
@@ -994,25 +1078,13 @@ fn btsof_reconstruct_ok(
     if qual.is_empty() || env.degree + 1 > env.n {
         return None;
     }
-    let (mut a1, mut a2, mut a3) = (J::zero(), J::zero(), J::zero());
-    for &id in qual.iter() {
-        a1 += contributions[id].c1.into_projective();
-        a2 += contributions[id].c2.into_projective();
-        a3 += contributions[id].c3.into_projective();
-    }
-    let (agg1, agg2, agg3) = (a1.into_affine(), a2.into_affine(), a3.into_affine());
+    let (agg1, agg2, agg3) = btsof_public_key(contributions, qual);
 
     let mut xy_msgs = Vec::with_capacity(env.n);
     let mut z_mf = Vec::with_capacity(env.n);
     for j in 0..env.n {
-        let sk = env.jj_elgamal[j].sk;
-        let (mut mf, mut mg, mut zf) = (J::zero(), J::zero(), J::zero());
-        for &id in qual.iter() {
-            let rec = contributions[id].xy_enc[j].decrypt(sk);
-            mf += rec.m_sf.into_projective();
-            mg += rec.m_sg.into_projective();
-            zf += contributions[id].z.enc[j].0.decrypt(sk).into_projective();
-        }
+        let (xy, z) = btsof_decrypt_for(env, contributions, qual, j);
+        let (mf, mg, zf) = btsof_combine(&xy, &z, qual);
         xy_msgs.push((j + 1, mf.into_affine(), mg.into_affine()));
         z_mf.push((j + 1, zf.into_affine()));
     }
@@ -1144,7 +1216,14 @@ fn run_btsof(
     let complaint = best_of(samples, || {
         resolve(rng);
     });
-    let keygen = best_of(samples, || {
+    let (btsof_xy0, btsof_z0) = btsof_decrypt_for(env, &contributions, &qual, 0);
+    let keygen_party = best_of(samples, || {
+        black_box((
+            btsof_combine(&btsof_xy0, &btsof_z0, &qual),
+            btsof_public_key(&contributions, &qual),
+        ))
+    });
+    let keygen_committee = env.committee_keygen_ms(|| {
         btsof_reconstruct_ok(env, &contributions, &qual);
     });
 
@@ -1152,7 +1231,8 @@ fn run_btsof(
         deal_ms: ms(deal),
         verify_ms: ms(verify),
         complaint_ms: ms(complaint),
-        keygen_ms: ms(keygen),
+        keygen_party_ms: ms(keygen_party),
+        keygen_committee_ms: keygen_committee,
     };
     let outcome = Outcome {
         complaints,
@@ -1243,6 +1323,36 @@ fn neji_payload(contribution: &NejiContribution) -> usize {
     total
 }
 
+fn neji_public_key(contributions: &[NejiContribution], qual: &BTreeSet<usize>) -> JAffine {
+    let mut agg = J::zero();
+    for &id in qual.iter() {
+        agg += contributions[id].c0.into_projective();
+    }
+    agg.into_affine()
+}
+
+fn neji_decrypt_for(
+    env: &Env,
+    contributions: &[NejiContribution],
+    qual: &BTreeSet<usize>,
+    j: usize,
+) -> Vec<JAffine> {
+    let sk = env.jj_elgamal[j].sk;
+    let mut decrypted = vec![JAffine::zero(); contributions.len()];
+    for &id in qual.iter() {
+        decrypted[id] = contributions[id].enc[j].decrypt(sk);
+    }
+    decrypted
+}
+
+fn neji_combine(decrypted: &[JAffine], qual: &BTreeSet<usize>) -> J {
+    let mut m = J::zero();
+    for &id in qual.iter() {
+        m += decrypted[id].into_projective();
+    }
+    m
+}
+
 fn neji_reconstruct_ok(
     env: &Env,
     contributions: &[NejiContribution],
@@ -1251,20 +1361,11 @@ fn neji_reconstruct_ok(
     if qual.is_empty() || env.degree + 1 > env.n {
         return None;
     }
-    // Directly-aggregated g^{sk} = prod over QUAL of g^{s_i}.
-    let mut agg = J::zero();
-    for &id in qual.iter() {
-        agg += contributions[id].c0.into_projective();
-    }
-    // Per-receiver aggregated group-element share g^{S_j} over QUAL.
+    let agg = neji_public_key(contributions, qual);
     let mut pts = Vec::with_capacity(env.n);
     for j in 0..env.n {
-        let sk = env.jj_elgamal[j].sk;
-        let mut m = J::zero();
-        for &id in qual.iter() {
-            m += contributions[id].enc[j].decrypt(sk).into_projective();
-        }
-        pts.push((j + 1, m.into_affine()));
+        let decrypted = neji_decrypt_for(env, contributions, qual, j);
+        pts.push((j + 1, neji_combine(&decrypted, qual).into_affine()));
     }
     let subset = &pts[..env.degree + 1];
     let indices: Vec<JFr> = subset.iter().map(|(j, _)| JFr::from(*j as u64)).collect();
@@ -1273,7 +1374,7 @@ fn neji_reconstruct_ok(
     for (lambda, (_, m)) in lambdas.iter().zip(subset.iter()) {
         recon += m.mul(lambda.into_repr());
     }
-    Some(recon.into_affine() == agg.into_affine())
+    Some(recon.into_affine() == agg)
 }
 
 fn run_neji(
@@ -1350,7 +1451,14 @@ fn run_neji(
     let complaint = best_of(samples, || {
         resolve(rng);
     });
-    let keygen = best_of(samples, || {
+    let neji0 = neji_decrypt_for(env, &contributions, &qual, 0);
+    let keygen_party = best_of(samples, || {
+        black_box((
+            neji_combine(&neji0, &qual),
+            neji_public_key(&contributions, &qual),
+        ))
+    });
+    let keygen_committee = env.committee_keygen_ms(|| {
         neji_reconstruct_ok(env, &contributions, &qual);
     });
 
@@ -1358,7 +1466,8 @@ fn run_neji(
         deal_ms: ms(deal),
         verify_ms: ms(verify),
         complaint_ms: ms(complaint),
-        keygen_ms: ms(keygen),
+        keygen_party_ms: ms(keygen_party),
+        keygen_committee_ms: keygen_committee,
     };
     let outcome = Outcome {
         complaints: complaint_count,
@@ -1556,7 +1665,14 @@ fn run_2025(
     let complaint = best_of(samples, || {
         resolve(rng);
     });
-    let keygen = best_of(samples, || {
+    let xy0 = decrypt_2025_for(env, &contributions, &qual, 0);
+    let keygen_party = best_of(samples, || {
+        black_box((
+            combine_2025(&xy0, &qual),
+            aggregate_public_key(&contributions, &qual),
+        ))
+    });
+    let keygen_committee = env.committee_keygen_ms(|| {
         let pk = aggregate_public_key(&contributions, &qual);
         reconstruct_2025_ok(env, &contributions, &qual, &pk);
     });
@@ -1565,7 +1681,8 @@ fn run_2025(
         deal_ms: ms(deal),
         verify_ms: ms(verify),
         complaint_ms: ms(complaint),
-        keygen_ms: ms(keygen),
+        keygen_party_ms: ms(keygen_party),
+        keygen_committee_ms: keygen_committee,
     };
     let outcome = Outcome {
         complaints: complaint_count,
@@ -1613,6 +1730,30 @@ fn pedersen_payload(contribution: &DMKGContribution<E, SPOK, SSIG>) -> usize {
     total
 }
 
+fn decrypt_2025_for(
+    env: &Env,
+    contributions: &BTreeMap<usize, DMKGContribution<E, SPOK, SSIG>>,
+    qual: &BTreeSet<usize>,
+    j: usize,
+) -> Vec<(G1Affine, G1Affine)> {
+    let sk = env.elgamal[j].sk;
+    let mut xy = vec![(G1Affine::zero(), G1Affine::zero()); env.n];
+    for &id in qual.iter() {
+        let rec = contributions[&id].encrypted_shares[j].decrypt(sk);
+        xy[id] = (rec.m_sf, rec.m_sg);
+    }
+    xy
+}
+
+fn combine_2025(xy: &[(G1Affine, G1Affine)], qual: &BTreeSet<usize>) -> (G1, G1) {
+    let (mut mf, mut mg) = (G1::zero(), G1::zero());
+    for &id in qual.iter() {
+        mf += xy[id].0.into_projective();
+        mg += xy[id].1.into_projective();
+    }
+    (mf, mg)
+}
+
 fn reconstruct_2025_ok(
     env: &Env,
     contributions: &BTreeMap<usize, DMKGContribution<E, SPOK, SSIG>>,
@@ -1624,12 +1765,8 @@ fn reconstruct_2025_ok(
     }
     let mut receiver_msgs = Vec::with_capacity(env.n);
     for j in 0..env.n {
-        let (mut mf, mut mg) = (G1Projective::zero(), G1Projective::zero());
-        for &id in qual.iter() {
-            let rec = contributions[&id].encrypted_shares[j].decrypt(env.elgamal[j].sk);
-            mf += rec.m_sf.into_projective();
-            mg += rec.m_sg.into_projective();
-        }
+        let xy = decrypt_2025_for(env, contributions, qual, j);
+        let (mf, mg) = combine_2025(&xy, qual);
         receiver_msgs.push((j + 1, mf.into_affine(), mg.into_affine()));
     }
     let subset = &receiver_msgs[..env.degree + 1];
@@ -1649,6 +1786,7 @@ struct Args {
     latency_ms: u64,
     seed: u64,
     samples: usize,
+    committee_keygen: bool,
     out: Option<String>,
 }
 
@@ -1702,6 +1840,12 @@ fn parse_args() -> Result<Args, String> {
         None => 10,
     };
 
+    let committee_keygen = match map.get("committee-keygen").map(|s| s.as_str()) {
+        None | Some("no") => false,
+        Some("yes") => true,
+        Some(_) => return Err("bad --committee-keygen (expected yes|no)".to_string()),
+    };
+
     Ok(Args {
         protocol,
         n,
@@ -1710,11 +1854,12 @@ fn parse_args() -> Result<Args, String> {
         latency_ms,
         seed,
         samples: samples.max(1),
+        committee_keygen,
         out: map.get("out").cloned(),
     })
 }
 
-const CSV_HEADER: &str = "protocol,n,threshold,malicious_spec,latency_ms,seed,samples,deal_ms,verify_ms,complaint_ms,keygen_ms,pattern,wall_ms,messages,bytes,rounds,faulty,complaints,qual,reconstructed_ok,padded";
+const CSV_HEADER: &str = "protocol,n,threshold,malicious_spec,latency_ms,seed,samples,deal_ms,verify_ms,complaint_ms,keygen_party_ms,keygen_committee_ms,pattern,wall_ms,messages,bytes,rounds,faulty,complaints,qual,reconstructed_ok,padded";
 
 fn csv_row(args: &Args, c: &Compute, o: &Outcome, net: &NetRow, padded: bool) -> String {
     let faulty = o
@@ -1729,8 +1874,12 @@ fn csv_row(args: &Args, c: &Compute, o: &Outcome, net: &NetRow, padded: bool) ->
         None => "na",
     };
     let spec = args.malicious_spec.trim();
+    let committee = c
+        .keygen_committee_ms
+        .map(|v| format!("{:.4}", v))
+        .unwrap_or_default();
     format!(
-        "{},{},{},\"{}\",{},{},{},{:.4},{:.4},{:.4},{:.4},{},{:.4},{},{},{},\"{}\",{},{},{},{}",
+        "{},{},{},\"{}\",{},{},{},{:.4},{:.4},{:.4},{:.4},{},{},{:.4},{},{},{},\"{}\",{},{},{},{}",
         args.protocol.label(),
         args.n,
         args.threshold,
@@ -1741,7 +1890,8 @@ fn csv_row(args: &Args, c: &Compute, o: &Outcome, net: &NetRow, padded: bool) ->
         c.deal_ms,
         c.verify_ms,
         c.complaint_ms,
-        c.keygen_ms,
+        c.keygen_party_ms,
+        committee,
         net.pattern,
         net.wall_ms,
         net.messages,
@@ -1763,7 +1913,7 @@ fn main() {
             eprintln!(
                 "usage: dmkg_bench --protocol <gurkan|neji|btsof|kalai2022|aggregatable2025> --n <usize> \
                  [--threshold <t>] [--malicious id:layer,...] [--latency-ms <ms>] \
-                 [--seed <u64>] [--samples <usize>] [--out <path.csv>]"
+                 [--seed <u64>] [--samples <usize>] [--committee-keygen yes|no] [--out <path.csv>]"
             );
             std::process::exit(2);
         }
@@ -1804,7 +1954,14 @@ fn main() {
     }
 
     let mut rng = ChaCha20Rng::seed_from_u64(args.seed);
-    let env = match Env::build(args.n, args.threshold, args.samples, malice, &mut rng) {
+    let env = match Env::build(
+        args.n,
+        args.threshold,
+        args.samples,
+        args.committee_keygen,
+        malice,
+        &mut rng,
+    ) {
         Ok(e) => e,
         Err(e) => {
             eprintln!("error: setup failed: {}", e);
@@ -1851,4 +2008,193 @@ fn append_csv(path: &str, lines: &[String]) -> std::io::Result<()> {
         writeln!(file, "{}", line)?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn test_env(n: usize, degree: usize, committee: bool) -> (Env, ChaCha20Rng) {
+        let mut rng = ChaCha20Rng::seed_from_u64(1);
+        let env = Env::build(n, degree, 1, committee, BTreeMap::new(), &mut rng).expect("env");
+        (env, rng)
+    }
+
+    fn qual_without_one(n: usize) -> BTreeSet<usize> {
+        (0..n).filter(|&id| id != 1).collect()
+    }
+
+    fn check_run(result: (Compute, Outcome, Vec<NetRow>)) {
+        let (compute, outcome, _) = result;
+        assert_eq!(outcome.reconstructed_ok, Some(true));
+        assert!(compute.keygen_party_ms >= 0.0);
+        assert!(compute.keygen_committee_ms.is_none());
+    }
+
+    #[test]
+    fn gurkan_keygen_party_and_reconstruction() {
+        let (env, mut rng) = test_env(8, 4, false);
+        check_run(run_gurkan(&env, Duration::ZERO, &mut rng));
+    }
+
+    #[test]
+    fn neji_keygen_party_and_reconstruction() {
+        let (env, mut rng) = test_env(8, 4, false);
+        check_run(run_neji(&env, Duration::ZERO, &mut rng));
+    }
+
+    #[test]
+    fn btsof_keygen_party_and_reconstruction() {
+        let (env, mut rng) = test_env(8, 4, false);
+        check_run(run_btsof(&env, Duration::ZERO, &mut rng));
+    }
+
+    #[test]
+    fn kalai_keygen_party_and_reconstruction() {
+        let (env, mut rng) = test_env(8, 4, false);
+        check_run(run_kalai(&env, Duration::ZERO, &mut rng));
+    }
+
+    #[test]
+    fn aggregatable2025_keygen_party_and_reconstruction() {
+        let (env, mut rng) = test_env(8, 4, false);
+        check_run(run_2025(&env, Duration::ZERO, &mut rng));
+    }
+
+    fn check_party_below_committee(result: (Compute, Outcome, Vec<NetRow>)) {
+        let (compute, outcome, _) = result;
+        assert_eq!(outcome.reconstructed_ok, Some(true));
+        let committee = compute.keygen_committee_ms.expect("committee timing");
+        assert!(compute.keygen_party_ms < committee);
+    }
+
+    #[test]
+    fn neji_party_keygen_cheaper_than_committee() {
+        let (env, mut rng) = test_env(16, 8, true);
+        check_party_below_committee(run_neji(&env, Duration::ZERO, &mut rng));
+    }
+
+    #[test]
+    fn btsof_party_keygen_cheaper_than_committee() {
+        let (env, mut rng) = test_env(16, 8, true);
+        check_party_below_committee(run_btsof(&env, Duration::ZERO, &mut rng));
+    }
+
+    #[test]
+    fn kalai_party_keygen_cheaper_than_committee() {
+        let (env, mut rng) = test_env(16, 8, true);
+        check_party_below_committee(run_kalai(&env, Duration::ZERO, &mut rng));
+    }
+
+    #[test]
+    fn aggregatable2025_party_keygen_cheaper_than_committee() {
+        let (env, mut rng) = test_env(16, 8, true);
+        check_party_below_committee(run_2025(&env, Duration::ZERO, &mut rng));
+    }
+
+    #[test]
+    fn gurkan_committee_timing_present_when_requested() {
+        let (env, mut rng) = test_env(8, 4, true);
+        let (compute, outcome, _) = run_gurkan(&env, Duration::ZERO, &mut rng);
+        assert_eq!(outcome.reconstructed_ok, Some(true));
+        assert!(compute.keygen_committee_ms.is_some());
+    }
+
+    #[test]
+    fn neji_combine_matches_direct_sum_for_first_and_last_receiver() {
+        let (env, mut rng) = test_env(8, 4, false);
+        let contributions: Vec<NejiContribution> = (0..8)
+            .map(|_| deal_neji(&env, &env.jj_neji, false, &mut rng))
+            .collect();
+        let qual = qual_without_one(8);
+        for j in [0usize, 7] {
+            let decrypted = neji_decrypt_for(&env, &contributions, &qual, j);
+            let mut expected = J::zero();
+            for &id in qual.iter() {
+                expected += contributions[id].enc[j]
+                    .decrypt(env.jj_elgamal[j].sk)
+                    .into_projective();
+            }
+            assert_eq!(neji_combine(&decrypted, &qual), expected);
+        }
+        let mut pk = J::zero();
+        for &id in qual.iter() {
+            pk += contributions[id].c0.into_projective();
+        }
+        assert_eq!(neji_public_key(&contributions, &qual), pk.into_affine());
+    }
+
+    #[test]
+    fn kalai_combine_matches_direct_sum_for_first_and_last_receiver() {
+        let (env, mut rng) = test_env(8, 4, false);
+        let contributions: Vec<KalaiContribution> =
+            (0..8).map(|_| deal_kalai(&env, None, &mut rng)).collect();
+        let qual = qual_without_one(8);
+        for j in [0usize, 7] {
+            let sk = env.jj_elgamal[j].sk;
+            let (xy, z) = kalai_decrypt_for(&env, &contributions, &qual, j);
+            let (mut mf, mut mg, mut zf) = (J::zero(), J::zero(), J::zero());
+            for &id in qual.iter() {
+                let rec = contributions[id].xy_enc[j].decrypt(sk);
+                mf += rec.m_sf.into_projective();
+                mg += rec.m_sg.into_projective();
+                zf += contributions[id].z_enc[j]
+                    .decrypt(sk)
+                    .m_sf
+                    .into_projective();
+            }
+            assert_eq!(kalai_combine(&xy, &z, &qual), (mf, mg, zf));
+        }
+        let (p1, p2, p3) = kalai_public_key(&contributions, &qual);
+        let mut a1 = J::zero();
+        let mut a2 = J::zero();
+        let mut a3 = J::zero();
+        for &id in qual.iter() {
+            a1 += contributions[id].c1.into_projective();
+            a2 += contributions[id].c2.into_projective();
+            a3 += contributions[id].c3.into_projective();
+        }
+        assert_eq!(
+            (p1, p2, p3),
+            (a1.into_affine(), a2.into_affine(), a3.into_affine())
+        );
+    }
+
+    #[test]
+    fn btsof_combine_matches_direct_sum_for_first_and_last_receiver() {
+        let (env, mut rng) = test_env(8, 4, false);
+        let contributions: Vec<BtsofContribution> =
+            (0..8).map(|_| deal_btsof(&env, None, &mut rng)).collect();
+        let qual = qual_without_one(8);
+        for j in [0usize, 7] {
+            let sk = env.jj_elgamal[j].sk;
+            let (xy, z) = btsof_decrypt_for(&env, &contributions, &qual, j);
+            let (mut mf, mut mg, mut zf) = (J::zero(), J::zero(), J::zero());
+            for &id in qual.iter() {
+                let rec = contributions[id].xy_enc[j].decrypt(sk);
+                mf += rec.m_sf.into_projective();
+                mg += rec.m_sg.into_projective();
+                zf += contributions[id].z.enc[j].0.decrypt(sk).into_projective();
+            }
+            assert_eq!(btsof_combine(&xy, &z, &qual), (mf, mg, zf));
+        }
+    }
+
+    #[test]
+    fn combine_2025_matches_direct_sum_for_first_and_last_receiver() {
+        let (env, mut rng) = test_env(8, 4, false);
+        let (contributions, _) = build_2025_contributions(&env, &mut rng);
+        let qual = qual_without_one(8);
+        for j in [0usize, 7] {
+            let sk = env.elgamal[j].sk;
+            let xy = decrypt_2025_for(&env, &contributions, &qual, j);
+            let (mut mf, mut mg) = (G1::zero(), G1::zero());
+            for &id in qual.iter() {
+                let rec = contributions[&id].encrypted_shares[j].decrypt(sk);
+                mf += rec.m_sf.into_projective();
+                mg += rec.m_sg.into_projective();
+            }
+            assert_eq!(combine_2025(&xy, &qual), (mf, mg));
+        }
+    }
 }
