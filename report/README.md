@@ -15,21 +15,53 @@ uses each protocol's natural curve.
 
 ## Regenerate
 
+One driver regenerates every CSV and figure the paper uses (stdlib plus matplotlib):
+
 ```bash
-python3 report/plot_graphs.py      # Parts A1, A2 (natural), A4, B1, B2  -> report/graphs/
-                                   #        A2 (BLS), A3                 -> report/bls/graphs/
-python3 report/bls/plot_bls.py     # curve-tax figures                  -> report/bls/graphs/
+python3 report/campaign.py all        # build, honest, malicious, tidy, plot, crossover, tidy, plot
 ```
 
-Both scripts are ASCII-only, `axes.unicode_minus=False`, log-log for anything vs n,
-n on a log2 axis, one fixed color per protocol across every figure.
+Each step can run alone and is resumable: a raw CSV row already present for a
+(protocol, n, malicious_spec, latency) key is skipped, so a killed run continues.
+Every bench call is pinned with `taskset -c <cpu>` (default core 0, `--cpu N`) and runs
+one at a time; seed 7, 3 samples, t = n/2.
+
+| Step | What it does | Writes |
+|---|---|---|
+| `build` | release builds into `target/jubjub` (default curves) and `target/bls` (`pf-bls`) | binaries |
+| `honest` | n in 8,16,32,64, all five protocols, latency 0 (`--ns` overrides) | `bench_sweep.csv` (Jubjub build), `bls/bench_sweep_bls.csv` (BLS build) |
+| `malicious` | BLS build, n=64, k in 0,2,8,16,31 per series, plus the z-fraction sweep | `data/raw_malicious_n64.csv`, `data/raw_z_fraction.csv` |
+| `crossover` | BLS build, latency 200 ms: neji and gurkan at n in 64,96,128,192,256; kalai2022 and aggregatable2025 at 64,128,256 | `crossover/raw.csv` |
+| `tidy` | derives the tidy CSVs the plot scripts read from the raw files | `data/sweep_n.csv`, `data/agg_layer_split.csv`, `data/sweep_malicious_n64.csv`, `data/z_fraction_sweep.csv`, `crossover/data.csv` |
+| `plot` | runs `bls/plot_bls.py`, `plot_graphs.py`, `crossover/plot_crossover.py` | PNG and EPS figures |
+
+A raw file written before keygen was split (old `keygen_ms` header) is refused: move it
+aside and rerun. `python3 -m unittest report/test_campaign.py` checks the tidy logic.
+
+Every figure is saved twice, `<name>.png` and `<name>.eps` (same basename). EPS has no
+transparency, so only grid lines use alpha. The scripts are ASCII-only,
+`axes.unicode_minus=False`, log-log for anything vs n, n on a log2 axis, one fixed color
+per protocol across every figure.
+
+### What is measured
+
+- **keygen is per party** for all five protocols (`keygen_party_ms`): the work party 0 does
+  once QUAL is fixed, reusing the shares it already decrypted during verify (own key share
+  plus the public key). For gurkan this is reading the accumulated share and the aggregated
+  commitment, so it is close to 0. The old whole-committee measurement is
+  `keygen_committee_ms`, only timed with `--committee-keygen yes` (O(n^2)); it is an empty
+  cell otherwise.
+- **Delivery round:** gurkan and aggregatable2025 also count the final delivery of the
+  aggregated z transcript from the tree root to the other n-1 parties: a `delivery` row
+  (n-1 messages, 1 round). Rounds are `ceil(log2 n) + 1` for gurkan and
+  `ceil(log2 n) + 1 + 1` for aggregatable2025 (delivery plus the xy broadcast).
 
 ## Figures and their exact sources
 
 | Figure | Source CSV | Series drawn |
 |---|---|---|
 | `graphs/A1_messages_vs_n.png` | `data/sweep_n.csv` | `total_messages` vs n; single panel {neji,gurkan}, multi panel {btsof,kalai2022,aggregatable2025} |
-| `graphs/A1_rounds_vs_n.png` | derived (network model) | rounds vs n; broadcast=1, tree=`ceil(log2 n)` (gurkan and the agg2025 z-layer are tree) |
+| `graphs/A1_rounds_vs_n.png` | derived (network model) | rounds vs n; broadcast=1, tree=`ceil(log2 n)` plus 1 root delivery (gurkan and the agg2025 z-layer), agg2025 plus 1 for the xy broadcast |
 | `bls/graphs/A2_multisecret_comms_bls.png` | `bls/data/sweep_bycurve.csv` (bytes), `data/sweep_n.csv` (messages) | btsof, kalai2022, aggregatable2025 all on BLS12-381 G1 |
 | `graphs/A2_multisecret_comms_natural.png` | `data/sweep_n.csv` | same three protocols on their natural curves (labelled) |
 | `bls/graphs/A3_same_curve_costs.png` | `bls/data/sweep_bycurve.csv` | all five, deal/verify/keygen vs n, held on BLS12-381 G1 |
@@ -38,6 +70,8 @@ n on a log2 axis, one fixed color per protocol across every figure.
 | `graphs/B1_layer_split.png` | `data/agg_layer_split.csv` | aggregatable2025 z-layer vs xy-layer, bytes and messages, stacked |
 | `graphs/B2_z_fraction.png` | `data/z_fraction_sweep.csv` | complaint_ms, complaints_filed, qagg_count vs z-fraction |
 | `bls/graphs/curve_*.png`, `curve_tax.png`, `same_curve_verify.png` | `bls/data/*` | see `bls/README.md` |
+| `crossover/fig9_crossover.png` (Figure 9) | `crossover/data.csv` (from `crossover/raw.csv`) | total_ms vs n at 200 ms latency: neji vs gurkan (left), kalai2022 vs aggregatable2025 (right); the script prints the crossover n* per pair |
+| Table 2 (crossover n*) | `crossover/data.csv` | the n* lines printed by `crossover/plot_crossover.py` (log-log interpolation between the bracketing measured n, or "no crossover in [nmin, nmax]") |
 
 `report/plot_graphs.py` prints this figure -> CSV -> series mapping on every run.
 
@@ -47,9 +81,9 @@ n on a log2 axis, one fixed color per protocol across every figure.
 
 Columns `n,z_bytes,xy_bytes,z_messages,xy_messages`. Derived from the raw
 `bench_sweep.csv`: aggregatable2025 already emits one network row per pattern, and
-those patterns *are* the layers - `tree` is the aggregated SCRAPE z-layer,
-`broadcast` is the Franklin-Yung Pedersen xy-layer. No new instrumentation needed;
-the split was already present in the raw sweep and is only reshaped here.
+those patterns *are* the layers - `tree` plus the root `delivery` row is the
+aggregated SCRAPE z-layer, `broadcast` is the Franklin-Yung Pedersen xy-layer. No new
+instrumentation needed; the split is already in the raw sweep and is only reshaped here.
 
 The figure shows the aggregated z-layer is a small, near-fixed slice while the
 broadcast xy-layer dominates - which is why aggregatable2025 stays at ~n^3 bytes

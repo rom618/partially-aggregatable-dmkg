@@ -83,6 +83,9 @@ cargo test --features network                 # + the network-simulation tests (
 # Per-phase benchmark (compute and network reported separately), n = powers of two:
 cargo run --release --features network --example dmkg_bench
 
+# Every CSV and figure of the report (build, sweeps, tidy, plots, Figure 9):
+python3 report/campaign.py all
+
 # Upstream Criterion benches:
 cargo bench --features dkg-bench
 
