@@ -10,6 +10,9 @@
 //! * [`tree_gossip`] — the **binary-tree aggregation** of the aggregatable `z`
 //!   SCRAPE layer: transcripts are combined up a tree. `n−1` messages,
 //!   `⌈log₂ n⌉` sequential latency rounds.
+//! * [`root_delivery`] — the **final delivery** of the aggregated `z` transcript
+//!   from the tree root to the other `n−1` nodes. `n−1` messages, **one** latency
+//!   round.
 //!
 //! Each link delivery waits `latency` (injected WAN latency, 50–200 ms in the
 //! benchmarks) before the payload arrives, so the wall-clock numbers reflect the
@@ -141,6 +144,35 @@ pub async fn tree_gossip(n: usize, latency: Duration, payload: usize) -> Network
     }
 }
 
+/// Root-to-all delivery: the root sends a `payload`-byte message to each of the
+/// other `n−1` nodes concurrently, so the phase takes one latency round with
+/// `n−1` messages.
+pub async fn root_delivery(n: usize, latency: Duration, payload: usize) -> NetworkReport {
+    let start = Instant::now();
+    let mut tasks = Vec::with_capacity(n.saturating_sub(1));
+    for _ in 1..n {
+        tasks.push(tokio::spawn(async move {
+            tokio::time::sleep(latency).await;
+            payload
+        }));
+    }
+    let mut messages = 0usize;
+    let mut bytes = 0usize;
+    for t in tasks {
+        if let Ok(p) = t.await {
+            messages += 1;
+            bytes += p;
+        }
+    }
+
+    NetworkReport {
+        wall: start.elapsed(),
+        messages,
+        bytes,
+        rounds: 1,
+    }
+}
+
 /// Build a multi-threaded Tokio runtime and run [`broadcast_round`] to completion.
 pub fn run_broadcast_round(n: usize, latency: Duration, payload: usize) -> NetworkReport {
     let rt = tokio::runtime::Runtime::new().expect("tokio runtime");
@@ -153,6 +185,12 @@ pub fn run_tree_gossip(n: usize, latency: Duration, payload: usize) -> NetworkRe
     rt.block_on(tree_gossip(n, latency, payload))
 }
 
+/// Build a multi-threaded Tokio runtime and run [`root_delivery`] to completion.
+pub fn run_root_delivery(n: usize, latency: Duration, payload: usize) -> NetworkReport {
+    let rt = tokio::runtime::Runtime::new().expect("tokio runtime");
+    rt.block_on(root_delivery(n, latency, payload))
+}
+
 #[cfg(test)]
 mod test {
     use super::*;
@@ -163,6 +201,14 @@ mod test {
         let r = run_broadcast_round(8, Duration::from_millis(0), 100);
         assert_eq!(r.messages, 8 * 7);
         assert_eq!(r.bytes, 8 * 7 * 100);
+        assert_eq!(r.rounds, 1);
+    }
+
+    #[test]
+    fn test_root_delivery_counts() {
+        let r = run_root_delivery(8, Duration::from_millis(0), 100);
+        assert_eq!(r.messages, 7);
+        assert_eq!(r.bytes, 7 * 100);
         assert_eq!(r.rounds, 1);
     }
 

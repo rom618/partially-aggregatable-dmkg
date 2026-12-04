@@ -79,9 +79,9 @@ def a1_messages():
 def rounds_for(p, n):
     log = math.ceil(math.log2(n))
     if p == "gurkan":
-        return log
-    if p == "aggregatable2025":
         return log + 1
+    if p == "aggregatable2025":
+        return log + 1 + 1
     return 1
 
 
@@ -93,13 +93,13 @@ def a1_rounds():
             y = [rounds_for(p, n) for n in NS]
             ax.plot(NS, y, color=COL[p], marker=MK[p], label=p)
             AUDIT.append(("A1_rounds_vs_n [%s]" % title, "derived (network model)",
-                          "%s: rounds vs n (broadcast=1, tree=ceil(log2 n))" % p))
+                          "%s: rounds vs n (broadcast=1, tree=ceil(log2 n)+1 delivery)" % p))
         logx(ax)
         ax.set_ylabel("sequential latency rounds")
         ax.set_title("Rounds vs n (%s)" % title)
         ax.grid(True, which="both", ls=":", alpha=0.5)
         ax.legend()
-    fig.suptitle("Communication rounds (broadcast = 1, tree gossip = ceil(log2 n))")
+    fig.suptitle("Communication rounds (broadcast = 1, tree gossip = ceil(log2 n) + 1 root delivery)")
     fig.tight_layout()
     fig.savefig(os.path.join(G, "A1_rounds_vs_n.png"), dpi=130,
                 bbox_inches="tight")

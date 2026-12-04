@@ -47,7 +47,7 @@ use aggregatable_dkg::{
         neji::{
             self, Complaint as NejiComplaint, FeldmanDistribution, NejiGenerators, ShamirPolynomial,
         },
-        network::{run_broadcast_round, run_tree_gossip},
+        network::{run_broadcast_round, run_root_delivery, run_tree_gossip},
         node::Node,
         participant::{Participant, ParticipantState},
         pedersen::{PedersenDistribution, PedersenGenerators, PedersenShare},
@@ -489,13 +489,23 @@ fn run_gurkan(
     // Gurkan gossips DKG transcripts up a binary tree (latency-bound, cheap).
     let payload = shares[0].serialized_size();
     let net = run_tree_gossip(n, latency, payload);
-    let rows = vec![NetRow {
-        pattern: "tree",
-        wall_ms: ms(net.wall),
-        messages: net.messages,
-        bytes: net.bytes,
-        rounds: net.rounds,
-    }];
+    let delivery = run_root_delivery(n, latency, transcript.serialized_size());
+    let rows = vec![
+        NetRow {
+            pattern: "tree",
+            wall_ms: ms(net.wall),
+            messages: net.messages,
+            bytes: net.bytes,
+            rounds: net.rounds,
+        },
+        NetRow {
+            pattern: "delivery",
+            wall_ms: ms(delivery.wall),
+            messages: delivery.messages,
+            bytes: delivery.bytes,
+            rounds: delivery.rounds,
+        },
+    ];
 
     (compute, outcome, rows)
 }
@@ -1691,10 +1701,11 @@ fn run_2025(
         reconstructed_ok,
     };
 
-    // 2025 uses both patterns: tree gossip for z, all-to-all broadcast for xy.
+    // 2025 uses tree gossip plus root delivery for z, all-to-all broadcast for xy.
     let z_payload = contributions[&0].dkg_share.serialized_size();
     let xy_payload = pedersen_payload(&contributions[&0]);
     let tree = run_tree_gossip(n, latency, z_payload);
+    let delivery = run_root_delivery(n, latency, transcript.serialized_size());
     let bcast = run_broadcast_round(n, latency, xy_payload);
     let rows = vec![
         NetRow {
@@ -1703,6 +1714,13 @@ fn run_2025(
             messages: tree.messages,
             bytes: tree.bytes,
             rounds: tree.rounds,
+        },
+        NetRow {
+            pattern: "delivery",
+            wall_ms: ms(delivery.wall),
+            messages: delivery.messages,
+            bytes: delivery.bytes,
+            rounds: delivery.rounds,
         },
         NetRow {
             pattern: "broadcast",
@@ -2024,6 +2042,10 @@ mod tests {
         (0..n).filter(|&id| id != 1).collect()
     }
 
+    fn patterns(rows: &[NetRow]) -> Vec<&'static str> {
+        rows.iter().map(|r| r.pattern).collect()
+    }
+
     fn check_run(result: (Compute, Outcome, Vec<NetRow>)) {
         let (compute, outcome, _) = result;
         assert_eq!(outcome.reconstructed_ok, Some(true));
@@ -2090,6 +2112,24 @@ mod tests {
     fn aggregatable2025_party_keygen_cheaper_than_committee() {
         let (env, mut rng) = test_env(16, 8, true);
         check_party_below_committee(run_2025(&env, Duration::ZERO, &mut rng));
+    }
+
+    #[test]
+    fn gurkan_emits_tree_and_delivery_rows() {
+        let (env, mut rng) = test_env(8, 4, false);
+        let (_, _, rows) = run_gurkan(&env, Duration::ZERO, &mut rng);
+        assert_eq!(patterns(&rows), vec!["tree", "delivery"]);
+        assert_eq!(rows[1].messages, 7);
+        assert_eq!(rows[1].rounds, 1);
+    }
+
+    #[test]
+    fn aggregatable2025_emits_tree_delivery_and_broadcast_rows() {
+        let (env, mut rng) = test_env(8, 4, false);
+        let (_, _, rows) = run_2025(&env, Duration::ZERO, &mut rng);
+        assert_eq!(patterns(&rows), vec!["tree", "delivery", "broadcast"]);
+        assert_eq!(rows[1].messages, 7);
+        assert_eq!(rows[2].messages, 8 * 7);
     }
 
     #[test]
