@@ -32,7 +32,13 @@ os.makedirs(os.path.join(HERE, "graphs"), exist_ok=True)
 
 PF = ["neji", "btsof", "kalai2022"]          # pairing-free: run on both curves
 AGG = ["gurkan", "aggregatable2025"]         # always BLS (curve is fixed by design)
-METRICS = ["deal_ms", "verify_ms", "keygen_ms", "total_bytes"]
+METRICS = ["deal_ms", "verify_ms", "keygen_party_ms", "total_bytes"]
+
+
+def save(fig, path):
+    base = os.path.splitext(path)[0]
+    fig.savefig(base + ".png", dpi=130, bbox_inches="tight")
+    fig.savefig(base + ".eps", format="eps", bbox_inches="tight")
 
 
 def read(path):
@@ -47,7 +53,7 @@ def collapse(path):
         key = (r["protocol"], int(r["n"]))
         d = agg.setdefault(key, {"deal_ms": float(r["deal_ms"]),
                                  "verify_ms": float(r["verify_ms"]),
-                                 "keygen_ms": float(r["keygen_ms"]),
+                                 "keygen_party_ms": float(r["keygen_party_ms"]),
                                  "total_bytes": 0})
         d["total_bytes"] += int(r["bytes"])
     return agg
@@ -82,7 +88,7 @@ with open(os.path.join(HERE, "data", "curve_tax.csv"), "w", newline="") as f:
 # ---- Fig A: per pairing-free protocol, Jubjub vs BLS on 3 metrics -----------
 STYLE = {"Jubjub": ("#2ca02c", "o", "-"), "BLS12-381": ("#d62728", "s", "--")}
 plot_metrics = [("verify_ms", "verify (ms)"),
-                ("keygen_ms", "keygen (ms)"),
+                ("keygen_party_ms", "keygen per party (ms)"),
                 ("total_bytes", "total bytes")]
 for p in PF:
     fig, axs = plt.subplots(1, 3, figsize=(15, 4.5))
@@ -104,14 +110,13 @@ for p in PF:
         ax.legend(fontsize=8)
     fig.suptitle(f"{p}: same protocol, Jubjub vs BLS12-381 G1", y=1.02)
     fig.tight_layout()
-    fig.savefig(os.path.join(HERE, "graphs", f"curve_{p}.png"),
-                dpi=130, bbox_inches="tight")
+    save(fig, os.path.join(HERE, "graphs", f"curve_{p}.png"))
     plt.close(fig)
 
 # ---- Fig B: the "curve tax" - BLS/Jubjub slowdown, averaged over n ----------
 fig, ax = plt.subplots(figsize=(8, 5))
-labels = ["verify", "keygen", "bytes"]
-tax_metrics = ["verify_ms", "keygen_ms", "total_bytes"]
+labels = ["verify", "keygen per party", "bytes"]
+tax_metrics = ["verify_ms", "keygen_party_ms", "total_bytes"]
 x = range(len(PF))
 w = 0.25
 for i, (m, lab) in enumerate(zip(tax_metrics, labels)):
@@ -130,8 +135,7 @@ ax.set_title("Curve tax: cost of forcing the pairing-free protocols onto BLS12-3
 ax.legend(fontsize=9)
 ax.grid(True, axis="y", ls=":", alpha=0.5)
 fig.tight_layout()
-fig.savefig(os.path.join(HERE, "graphs", "curve_tax.png"),
-            dpi=130, bbox_inches="tight")
+save(fig, os.path.join(HERE, "graphs", "curve_tax.png"))
 plt.close(fig)
 
 # ---- Fig C: protocol vs curve, all five together on verify (log-log) -------
@@ -152,8 +156,7 @@ ax.set_title("All five protocols on the SAME curve (BLS12-381 G1): verify vs n")
 ax.grid(True, which="both", ls=":", alpha=0.5)
 ax.legend(fontsize=8, bbox_to_anchor=(1.01, 1), loc="upper left")
 fig.tight_layout()
-fig.savefig(os.path.join(HERE, "graphs", "same_curve_verify.png"),
-            dpi=130, bbox_inches="tight")
+save(fig, os.path.join(HERE, "graphs", "same_curve_verify.png"))
 plt.close(fig)
 
 print("BLS comparison graphs + data written under report/bls/")

@@ -30,6 +30,12 @@ NS = [8, 16, 32, 64]
 AUDIT = []
 
 
+def save(fig, path):
+    base = os.path.splitext(path)[0]
+    fig.savefig(base + ".png", dpi=130, bbox_inches="tight")
+    fig.savefig(base + ".eps", format="eps", bbox_inches="tight")
+
+
 def read(path):
     with open(path) as f:
         return list(csv.DictReader(f))
@@ -70,8 +76,7 @@ def a1_messages():
         ax.legend()
     fig.suptitle("Communication volume in message count (natural curve)")
     fig.tight_layout()
-    fig.savefig(os.path.join(G, "A1_messages_vs_n.png"), dpi=130,
-                bbox_inches="tight")
+    save(fig, os.path.join(G, "A1_messages_vs_n.png"))
     plt.close(fig)
 
 
@@ -101,8 +106,7 @@ def a1_rounds():
         ax.legend()
     fig.suptitle("Communication rounds (broadcast = 1, tree gossip = ceil(log2 n) + 1 root delivery)")
     fig.tight_layout()
-    fig.savefig(os.path.join(G, "A1_rounds_vs_n.png"), dpi=130,
-                bbox_inches="tight")
+    save(fig, os.path.join(G, "A1_rounds_vs_n.png"))
     plt.close(fig)
 
 
@@ -141,7 +145,7 @@ def a2_comms(curve_label, curve_key, out, dirpath, tag):
         ax.legend()
     fig.suptitle("Multi-secret communication scaling (%s)" % tag)
     fig.tight_layout()
-    fig.savefig(os.path.join(dirpath, out), dpi=130, bbox_inches="tight")
+    save(fig, os.path.join(dirpath, out))
     plt.close(fig)
 
 
@@ -149,7 +153,7 @@ def a2_comms(curve_label, curve_key, out, dirpath, tag):
 def a3_same_curve():
     fig, axs = plt.subplots(1, 3, figsize=(16, 5.5))
     plan = [("deal_ms", "deal (ms)"), ("verify_ms", "verify (ms)"),
-            ("keygen_ms", "keygen (ms)")]
+            ("keygen_party_ms", "keygen per party (ms)")]
     for ax, (m, ylab) in zip(axs, plan):
         for p in PF + AGG:
             x, y = bycurve_series("BLS12-381", p, m)
@@ -166,15 +170,14 @@ def a3_same_curve():
         ax.legend(fontsize=8)
     fig.suptitle("All five protocols on the SAME curve (BLS12-381 G1): protocol-only cost")
     fig.tight_layout()
-    fig.savefig(os.path.join(BG, "A3_same_curve_costs.png"), dpi=130,
-                bbox_inches="tight")
+    save(fig, os.path.join(BG, "A3_same_curve_costs.png"))
     plt.close(fig)
 
 
 # ------------------------------------------------------- A4 multi-secret premium
 def premium(numer, denom, rows, curve, getter):
     out = {}
-    for m in ("deal_ms", "verify_ms", "keygen_ms", "total_bytes"):
+    for m in ("deal_ms", "verify_ms", "keygen_party_ms", "total_bytes"):
         vals = []
         for n in NS:
             a = getter(rows, numer, n, m, curve)
@@ -200,10 +203,10 @@ def get_bycurve(rows, p, n, m, curve):
 
 def a4_premium(pairs, rows, curve, getter, out, tag, src):
     labels = {"deal_ms": "deal", "verify_ms": "verify",
-              "keygen_ms": "keygen", "total_bytes": "bytes"}
+              "keygen_party_ms": "keygen per party", "total_bytes": "bytes"}
     fig, axs = plt.subplots(2, 2, figsize=(12, 9))
     axs = axs.ravel()
-    for ax, m in zip(axs, ["deal_ms", "verify_ms", "keygen_ms", "total_bytes"]):
+    for ax, m in zip(axs, ["deal_ms", "verify_ms", "keygen_party_ms", "total_bytes"]):
         for numer, denom, color in pairs:
             r = premium(numer, denom, rows, curve, getter)
             lab = "%s / %s" % (numer, denom)
@@ -218,7 +221,7 @@ def a4_premium(pairs, rows, curve, getter, out, tag, src):
         ax.legend(fontsize=8)
     fig.suptitle("Multi-secret premium over single-secret same-family analogue (%s)" % tag)
     fig.tight_layout()
-    fig.savefig(os.path.join(G, out), dpi=130, bbox_inches="tight")
+    save(fig, os.path.join(G, out))
     plt.close(fig)
 
 
@@ -233,12 +236,12 @@ def b1_layer_split():
     xy_m = [int(r["xy_messages"]) for r in rows]
     x = range(len(ns))
     fig, axs = plt.subplots(1, 2, figsize=(13, 5))
-    axs[0].bar(x, z_b, color="#4c72b0", label="z-layer (SCRAPE tree gossip)")
+    axs[0].bar(x, z_b, color="#4c72b0", label="z-layer (tree gossip + delivery)")
     axs[0].bar(x, xy_b, bottom=z_b, color="#dd8452",
                label="xy-layer (Franklin-Yung broadcast)")
     axs[0].set_ylabel("transcript bytes")
     axs[0].set_title("Bytes by layer")
-    axs[1].bar(x, z_m, color="#4c72b0", label="z-layer (SCRAPE tree gossip)")
+    axs[1].bar(x, z_m, color="#4c72b0", label="z-layer (tree gossip + delivery)")
     axs[1].bar(x, xy_m, bottom=z_m, color="#dd8452",
                label="xy-layer (Franklin-Yung broadcast)")
     axs[1].set_ylabel("point-to-point messages")
@@ -256,8 +259,7 @@ def b1_layer_split():
                   "aggregatable2025: z_messages + xy_messages stacked vs n"))
     fig.suptitle("aggregatable2025 communication split by layer (multi-secret only)")
     fig.tight_layout()
-    fig.savefig(os.path.join(G, "B1_layer_split.png"), dpi=130,
-                bbox_inches="tight")
+    save(fig, os.path.join(G, "B1_layer_split.png"))
     plt.close(fig)
 
 
@@ -289,8 +291,7 @@ def b2_z_fraction():
                   "complaints_filed and qagg_count vs z_fraction"))
     fig.suptitle("n=64, t=32, 31 malicious dealers: Qagg absorbs z-layer faults (multi-secret only)")
     fig.tight_layout()
-    fig.savefig(os.path.join(G, "B2_z_fraction.png"), dpi=130,
-                bbox_inches="tight")
+    save(fig, os.path.join(G, "B2_z_fraction.png"))
     plt.close(fig)
 
 
@@ -340,8 +341,7 @@ def a5_malicious():
     axs[-1].set_xticks(sorted(set(int(r["num_malicious"]) for r in rows)))
     axs[0].legend(fontsize=8, loc="upper left", ncol=2)
     fig.tight_layout()
-    fig.savefig(os.path.join(G, "A5_malicious_n64.png"), dpi=130,
-                bbox_inches="tight")
+    save(fig, os.path.join(G, "A5_malicious_n64.png"))
     plt.close(fig)
 
 
