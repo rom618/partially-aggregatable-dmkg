@@ -224,6 +224,72 @@ struct NetRow {
     rounds: usize,
 }
 
+fn verify_receivers(n: usize) -> Vec<usize> {
+    let mut v = vec![0, n / 4, n / 2, 3 * n / 4, n.saturating_sub(1)];
+    v.sort_unstable();
+    v.dedup();
+    v
+}
+
+fn mean_verify_ms(env: &Env, mut f: impl FnMut(usize)) -> f64 {
+    let receivers = verify_receivers(env.n);
+    let total: f64 = receivers
+        .iter()
+        .map(|&r| ms(best_of(env.samples, || f(r))))
+        .sum();
+    total / receivers.len() as f64
+}
+
+fn kalai_verify_as(env: &Env, contributions: &[KalaiContribution], r: usize) -> bool {
+    let sk = env.jj_elgamal[r].sk;
+    contributions.iter().fold(true, |ok, c| {
+        let xy = c.xy_enc[r]
+            .decrypt(sk)
+            .verify(&c.xy_commitments, r + 1)
+            .is_ok();
+        let z = c.z_enc[r]
+            .decrypt(sk)
+            .verify(&c.z_commitments, r + 1)
+            .is_ok();
+        ok & xy & z
+    })
+}
+
+fn btsof_verify_as(env: &Env, contributions: &[BtsofContribution], r: usize) -> bool {
+    let sk = env.jj_elgamal[r].sk;
+    contributions.iter().fold(true, |ok, c| {
+        let xy = c.xy_enc[r]
+            .decrypt(sk)
+            .verify(&c.xy_commitments, r + 1)
+            .is_ok();
+        let m_sf = c.z.enc[r].0.decrypt(sk);
+        let m_sf_prime = c.z.enc[r].1.decrypt(sk);
+        let z = verify_btsof_z(&c.z.commitments, r + 1, m_sf, m_sf_prime);
+        ok & xy & z
+    })
+}
+
+fn neji_verify_as(env: &Env, contributions: &[NejiContribution], r: usize) -> bool {
+    contributions.iter().fold(true, |ok, c| {
+        let m = c.enc[r].decrypt(env.jj_elgamal[r].sk);
+        ok & FeldmanDistribution::<J>::verify_in_exponent(&c.commitments, r + 1, m)
+    })
+}
+
+fn pedersen_verify_as(
+    env: &Env,
+    contributions: &BTreeMap<usize, DMKGContribution<E, SPOK, SSIG>>,
+    r: usize,
+) -> bool {
+    contributions.values().fold(true, |ok, c| {
+        let v = c.encrypted_shares[r]
+            .decrypt(env.elgamal[r].sk)
+            .verify(&c.commitments, r + 1)
+            .is_ok();
+        ok & v
+    })
+}
+
 /// Best-of-`iters` wall time for a single isolated operation (plus one warm-up).
 fn best_of<T, F: FnMut() -> T>(iters: usize, mut f: F) -> Duration {
     let _ = f();
@@ -463,8 +529,8 @@ fn run_gurkan(
         let mut node = env.build_node(0);
         node.share(rng).expect("share");
     });
-    let verify = best_of(samples, || {
-        let mut node = env.build_node(0);
+    let verify_ms = mean_verify_ms(env, |r| {
+        let mut node = env.build_node(r);
         let _ = node.receive_transcript_and_decrypt(rng, transcript.clone());
     });
     let keygen_party = best_of(samples, || black_box((party0_share, c)));
@@ -474,7 +540,7 @@ fn run_gurkan(
 
     let compute = Compute {
         deal_ms: ms(deal),
-        verify_ms: ms(verify),
+        verify_ms,
         complaint_ms: 0.0, // no complaint phase exists in Gurkan
         keygen_party_ms: ms(keygen_party),
         keygen_committee_ms: keygen_committee,
@@ -729,17 +795,8 @@ fn run_kalai(
     let deal = best_of(samples, || {
         deal_kalai(env, None, rng);
     });
-    let verify = best_of(samples, || {
-        // Per-node work: receiver 0 checks both equations for all n dealers.
-        let sk = env.jj_elgamal[0].sk;
-        for contribution in contributions.iter() {
-            let _ = contribution.xy_enc[0]
-                .decrypt(sk)
-                .verify(&contribution.xy_commitments, 1);
-            let _ = contribution.z_enc[0]
-                .decrypt(sk)
-                .verify(&contribution.z_commitments, 1);
-        }
+    let verify_ms = mean_verify_ms(env, |r| {
+        black_box(kalai_verify_as(env, &contributions, r));
     });
     let complaint = best_of(samples, || {
         resolve(rng);
@@ -757,7 +814,7 @@ fn run_kalai(
 
     let compute = Compute {
         deal_ms: ms(deal),
-        verify_ms: ms(verify),
+        verify_ms,
         complaint_ms: ms(complaint),
         keygen_party_ms: ms(keygen_party),
         keygen_committee_ms: keygen_committee,
@@ -1212,16 +1269,8 @@ fn run_btsof(
     let deal = best_of(samples, || {
         deal_btsof(env, None, rng);
     });
-    let verify = best_of(samples, || {
-        let sk = env.jj_elgamal[0].sk;
-        for contribution in contributions.iter() {
-            let _ = contribution.xy_enc[0]
-                .decrypt(sk)
-                .verify(&contribution.xy_commitments, 1);
-            let m_sf = contribution.z.enc[0].0.decrypt(sk);
-            let m_sf_prime = contribution.z.enc[0].1.decrypt(sk);
-            let _ = verify_btsof_z(&contribution.z.commitments, 1, m_sf, m_sf_prime);
-        }
+    let verify_ms = mean_verify_ms(env, |r| {
+        black_box(btsof_verify_as(env, &contributions, r));
     });
     let complaint = best_of(samples, || {
         resolve(rng);
@@ -1239,7 +1288,7 @@ fn run_btsof(
 
     let compute = Compute {
         deal_ms: ms(deal),
-        verify_ms: ms(verify),
+        verify_ms,
         complaint_ms: ms(complaint),
         keygen_party_ms: ms(keygen_party),
         keygen_committee_ms: keygen_committee,
@@ -1452,11 +1501,8 @@ fn run_neji(
     let deal = best_of(samples, || {
         deal_neji(env, &gens, false, rng);
     });
-    let verify = best_of(samples, || {
-        for contribution in contributions.iter() {
-            let m = contribution.enc[0].decrypt(env.jj_elgamal[0].sk);
-            let _ = FeldmanDistribution::<J>::verify_in_exponent(&contribution.commitments, 1, m);
-        }
+    let verify_ms = mean_verify_ms(env, |r| {
+        black_box(neji_verify_as(env, &contributions, r));
     });
     let complaint = best_of(samples, || {
         resolve(rng);
@@ -1474,7 +1520,7 @@ fn run_neji(
 
     let compute = Compute {
         deal_ms: ms(deal),
-        verify_ms: ms(verify),
+        verify_ms,
         complaint_ms: ms(complaint),
         keygen_party_ms: ms(keygen_party),
         keygen_committee_ms: keygen_committee,
@@ -1661,16 +1707,10 @@ fn run_2025(
         )
         .expect("deal");
     });
-    let verify = best_of(samples, || {
-        // Per-node work: verify the ONE folded z transcript, then check every
-        // dealer's Pedersen share addressed to this node.
-        let mut node = env.build_node(0);
+    let verify_ms = mean_verify_ms(env, |r| {
+        let mut node = env.build_node(r);
         let _ = node.receive_transcript_and_decrypt(rng, transcript.clone());
-        for contribution in contributions.values() {
-            let _ = contribution.encrypted_shares[0]
-                .decrypt(env.elgamal[0].sk)
-                .verify(&contribution.commitments, 1);
-        }
+        black_box(pedersen_verify_as(env, &contributions, r));
     });
     let complaint = best_of(samples, || {
         resolve(rng);
@@ -1689,7 +1729,7 @@ fn run_2025(
 
     let compute = Compute {
         deal_ms: ms(deal),
-        verify_ms: ms(verify),
+        verify_ms,
         complaint_ms: ms(complaint),
         keygen_party_ms: ms(keygen_party),
         keygen_committee_ms: keygen_committee,
@@ -2051,6 +2091,45 @@ mod tests {
         assert_eq!(outcome.reconstructed_ok, Some(true));
         assert!(compute.keygen_party_ms >= 0.0);
         assert!(compute.keygen_committee_ms.is_none());
+    }
+
+    #[test]
+    fn verify_receivers_spread_over_index_range() {
+        assert_eq!(verify_receivers(8), vec![0, 2, 4, 6, 7]);
+        assert_eq!(verify_receivers(2), vec![0, 1]);
+        assert_eq!(verify_receivers(64), vec![0, 16, 32, 48, 63]);
+        assert_eq!(verify_receivers(1), vec![0]);
+    }
+
+    #[test]
+    fn every_verify_receiver_accepts_honest_dealers() {
+        let (env, mut rng) = test_env(8, 4, false);
+        let receivers = verify_receivers(8);
+        let neji: Vec<NejiContribution> = (0..8)
+            .map(|_| deal_neji(&env, &env.jj_neji, false, &mut rng))
+            .collect();
+        let btsof: Vec<BtsofContribution> =
+            (0..8).map(|_| deal_btsof(&env, None, &mut rng)).collect();
+        let kalai: Vec<KalaiContribution> =
+            (0..8).map(|_| deal_kalai(&env, None, &mut rng)).collect();
+        let (pedersen, _) = build_2025_contributions(&env, &mut rng);
+        for &r in receivers.iter() {
+            assert!(neji_verify_as(&env, &neji, r), "neji receiver {r}");
+            assert!(btsof_verify_as(&env, &btsof, r), "btsof receiver {r}");
+            assert!(kalai_verify_as(&env, &kalai, r), "kalai receiver {r}");
+            assert!(pedersen_verify_as(&env, &pedersen, r), "2025 receiver {r}");
+        }
+    }
+
+    #[test]
+    fn mean_verify_ms_runs_every_receiver() {
+        let (env, _) = test_env(8, 4, false);
+        let mut seen = BTreeSet::new();
+        let mean = mean_verify_ms(&env, |r| {
+            seen.insert(r);
+        });
+        assert!(mean >= 0.0);
+        assert_eq!(seen.into_iter().collect::<Vec<_>>(), verify_receivers(8));
     }
 
     #[test]

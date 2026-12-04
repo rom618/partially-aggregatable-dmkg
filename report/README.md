@@ -45,6 +45,11 @@ per protocol across every figure.
 
 ### What is measured
 
+- **verify is the mean over five receivers** spread over the index range (0, n/4, n/2,
+  3n/4, n-1; fewer when n is small), each timed best-of-`samples` with its own key, node and
+  evaluation point j = r + 1. The cost of a Feldman or Pedersen check grows with the
+  receiver's evaluation point (at j = 1 every power is 1 and the checks are degenerate), so
+  timing only receiver 0 understates it.
 - **keygen is per party** for all five protocols (`keygen_party_ms`): the work party 0 does
   once QUAL is fixed, reusing the shares it already decrypted during verify (own key share
   plus the public key). For gurkan this is reading the accumulated share and the aggregated
