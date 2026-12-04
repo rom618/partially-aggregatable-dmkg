@@ -45,6 +45,10 @@ per protocol across every figure.
 
 ### What is measured
 
+- **Machine state is checked before every run**: `campaign.py` refuses to benchmark on
+  battery (`--allow-battery` overrides) and appends the power state, platform profile and
+  governor to `<raw csv>.machine`. Run plugged in, with the `performance` profile, on an
+  otherwise idle machine; runs on battery were measured about 1.5 times slower.
 - **verify is the mean over five receivers** spread over the index range (0, n/4, n/2,
   3n/4, n-1; fewer when n is small), each timed best-of-`samples` with its own key, node and
   evaluation point j = r + 1. The cost of a Feldman or Pedersen check grows with the

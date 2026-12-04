@@ -145,7 +145,44 @@ def build_command(binary, cpu, protocol, n, spec, latency, out):
     return cmd
 
 
-def run_bench(binary, cpu, out, runs, latency):
+def read_text(path):
+    try:
+        with open(path) as f:
+            return f.read().strip()
+    except OSError:
+        return ""
+
+
+def machine_state(cpu):
+    supplies = "/sys/class/power_supply"
+    on_ac = None
+    if os.path.isdir(supplies):
+        for name in sorted(os.listdir(supplies)):
+            base = os.path.join(supplies, name)
+            if read_text(os.path.join(base, "type")) == "Mains":
+                on_ac = (on_ac or False) or read_text(os.path.join(base, "online")) == "1"
+    cpufreq = "/sys/devices/system/cpu/cpu%d/cpufreq" % cpu
+    return {
+        "on_ac": on_ac,
+        "profile": read_text("/sys/firmware/acpi/platform_profile"),
+        "governor": read_text(os.path.join(cpufreq, "scaling_governor")),
+        "max_khz": read_text(os.path.join(cpufreq, "scaling_max_freq")),
+    }
+
+
+def check_machine(args):
+    state = machine_state(args.cpu)
+    if state["on_ac"] is False and not args.allow_battery:
+        sys.exit("refusing to benchmark on battery (pass --allow-battery to override): %s" % state)
+    return state
+
+
+def log_machine(out, state):
+    with open(out + ".machine", "a") as f:
+        f.write("%s %s\n" % (time.strftime("%Y-%m-%dT%H:%M:%S"), state))
+
+
+def run_bench(binary, cpu, out, runs, latency, args=None):
     os.makedirs(os.path.dirname(out), exist_ok=True)
     check_raw_file(out)
     done = done_keys(out)
@@ -153,6 +190,8 @@ def run_bench(binary, cpu, out, runs, latency):
         if run_key(protocol, n, spec, latency) in done:
             print("skip   %s n=%s %s latency=%s" % (protocol, n, spec[:40], latency))
             continue
+        if args is not None:
+            log_machine(out, check_machine(args))
         cmd = build_command(binary, cpu, protocol, n, spec, latency, out)
         print(" ".join(cmd), flush=True)
         start = time.monotonic()
@@ -173,24 +212,24 @@ def step_honest(args):
     p = paths(args.report_dir)
     ns = args.ns or HONEST_NS
     runs = [(proto, n, "none") for n in ns for proto in PROTOCOLS]
-    run_bench(bench_binary("jubjub"), args.cpu, p["honest_jubjub"], runs, 0)
-    run_bench(bench_binary("bls"), args.cpu, p["honest_bls"], runs, 0)
+    run_bench(bench_binary("jubjub"), args.cpu, p["honest_jubjub"], runs, 0, args)
+    run_bench(bench_binary("bls"), args.cpu, p["honest_bls"], runs, 0, args)
 
 
 def step_malicious(args):
     p = paths(args.report_dir)
     binary = bench_binary("bls")
     runs = [(proto, MALICIOUS_N, spec) for proto, spec in malicious_runs()]
-    run_bench(binary, args.cpu, p["raw_malicious"], runs, 0)
+    run_bench(binary, args.cpu, p["raw_malicious"], runs, 0, args)
     runs = [(proto, MALICIOUS_N, spec) for proto, spec in z_fraction_runs()]
-    run_bench(binary, args.cpu, p["raw_z_fraction"], runs, 0)
+    run_bench(binary, args.cpu, p["raw_z_fraction"], runs, 0, args)
 
 
 def step_crossover(args):
     p = paths(args.report_dir)
     runs = [(proto, n, "none") for proto, n in crossover_runs(args.ns)]
     run_bench(bench_binary("bls"), args.cpu, p["raw_crossover"], runs,
-              CROSSOVER_LATENCY)
+              CROSSOVER_LATENCY, args)
 
 
 def group_runs(rows):
@@ -404,6 +443,7 @@ def main(argv=None):
     parser.add_argument("--ns", type=lambda s: [int(x) for x in s.split(",")],
                         default=None)
     parser.add_argument("--report-dir", default=HERE)
+    parser.add_argument("--allow-battery", action="store_true")
     args = parser.parse_args(argv)
     STEPS[args.step](args)
 
