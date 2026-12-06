@@ -1,0 +1,5 @@
+2026-12-06T12:53:51 {'on_ac': True, 'profile': 'performance', 'governor': 'powersave', 'max_khz': '4800000'}
+2026-12-06T12:54:26 {'on_ac': True, 'profile': 'performance', 'governor': 'powersave', 'max_khz': '4800000'}
+2026-12-06T12:55:00 {'on_ac': True, 'profile': 'performance', 'governor': 'powersave', 'max_khz': '4800000'}
+2026-12-06T12:55:30 {'on_ac': True, 'profile': 'performance', 'governor': 'powersave', 'max_khz': '4800000'}
+2026-12-06T12:55:57 {'on_ac': True, 'profile': 'performance', 'governor': 'powersave', 'max_khz': '4800000'}

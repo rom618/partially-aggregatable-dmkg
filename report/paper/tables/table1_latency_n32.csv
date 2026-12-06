@@ -1,0 +1,5 @@
+per-hop latency (ms),broadcast wall (ms),tree gossip wall (ms),tree rounds
+0,2.0,6.7,6
+50,52.0,307.2,6
+100,102.0,606.3,6
+200,202.1,1207.1,6

@@ -1,0 +1,13 @@
+protocol,n,threshold,malicious_spec,latency_ms,seed,samples,deal_ms,verify_ms,complaint_ms,keygen_party_ms,keygen_committee_ms,pattern,wall_ms,messages,bytes,rounds,faulty,complaints,qual,reconstructed_ok,padded
+neji,32,16,"none",0,7,3,20.4199,7.4211,0.0007,0.0523,,broadcast,2.0274,992,3952128,1,"",0,32,true,false
+gurkan,32,16,"none",0,7,3,31.6380,147.6241,0.0000,0.0000,,tree,5.5783,31,176576,5,"",0,32,true,false
+gurkan,32,16,"none",0,7,3,31.6380,147.6241,0.0000,0.0000,,delivery,1.1104,31,377456,1,"",0,32,true,false
+neji,32,16,"none",50,7,3,19.4804,6.7709,0.0004,0.0452,,broadcast,52.0193,992,3952128,1,"",0,32,true,false
+gurkan,32,16,"none",50,7,3,26.6568,129.9210,0.0000,0.0000,,tree,256.0530,31,176576,5,"",0,32,true,false
+gurkan,32,16,"none",50,7,3,26.6568,129.9210,0.0000,0.0000,,delivery,51.1590,31,377456,1,"",0,32,true,false
+neji,32,16,"none",100,7,3,18.9816,6.4532,0.0004,0.0458,,broadcast,101.9611,992,3952128,1,"",0,32,true,false
+gurkan,32,16,"none",100,7,3,25.7839,129.5035,0.0000,0.0000,,tree,505.0396,31,176576,5,"",0,32,true,false
+gurkan,32,16,"none",100,7,3,25.7839,129.5035,0.0000,0.0000,,delivery,101.2572,31,377456,1,"",0,32,true,false
+neji,32,16,"none",200,7,3,18.6616,6.4015,0.0005,0.0451,,broadcast,202.1046,992,3952128,1,"",0,32,true,false
+gurkan,32,16,"none",200,7,3,26.2304,129.2801,0.0000,0.0000,,tree,1005.8547,31,176576,5,"",0,32,true,false
+gurkan,32,16,"none",200,7,3,26.2304,129.2801,0.0000,0.0000,,delivery,201.2042,31,377456,1,"",0,32,true,false
