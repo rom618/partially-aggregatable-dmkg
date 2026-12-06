@@ -414,6 +414,7 @@ def fig09():
         logx(ax, sorted(ns_all))
         ax.set_yscale("log")
         ax.set_ylabel("total time per participant (s)")
+        ax.yaxis.set_major_locator(matplotlib.ticker.LogLocator(subs=(1.0, 2.0, 5.0)))
         ax.yaxis.set_major_formatter(matplotlib.ticker.FuncFormatter(lambda v, _: "%g" % v))
         ax.yaxis.set_minor_formatter(matplotlib.ticker.NullFormatter())
         ax.set_title("%s vs %s" % pair)
