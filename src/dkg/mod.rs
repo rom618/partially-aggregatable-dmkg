@@ -1,4 +1,5 @@
 pub mod aggregator;
+pub mod commit;
 pub mod complaint;
 pub mod config;
 pub mod dealer;

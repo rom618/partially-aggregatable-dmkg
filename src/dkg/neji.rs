@@ -27,11 +27,12 @@
 //! non-pairing curve (Jubjub); the module itself is generic over any
 //! `C: ProjectiveCurve`.
 
+use crate::dkg::commit::commitment_at;
 use crate::dkg::encryption::{ElGamalBase, ElGamalCiphertext};
 use crate::dkg::errors::VssError;
 use crate::signature::utils::hash::hash_to_group;
 use ark_ec::{AffineCurve, ProjectiveCurve};
-use ark_ff::{Field, One, PrimeField, UniformRand, Zero};
+use ark_ff::{Field, PrimeField, UniformRand, Zero};
 use rand::Rng;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -180,18 +181,6 @@ impl<C: ProjectiveCurve> FeldmanDistribution<C> {
     pub fn verify_in_exponent(commitments: &[C::Affine], j: usize, m: C::Affine) -> bool {
         commitment_at::<C>(commitments, j) == m.into_projective()
     }
-}
-
-/// `∏_k C_k^{j^k}` — the public commitment evaluated at receiver `j`.
-fn commitment_at<C: ProjectiveCurve>(commitments: &[C::Affine], j: usize) -> C {
-    let j_fr = C::ScalarField::from(j as u64);
-    let mut acc = C::zero();
-    let mut power = C::ScalarField::one();
-    for c in commitments.iter() {
-        acc += c.mul(power.into_repr());
-        power *= j_fr;
-    }
-    acc
 }
 
 /// Encrypt the group-element message `g^{s_j}` to receiver `P_j` (option (B)).

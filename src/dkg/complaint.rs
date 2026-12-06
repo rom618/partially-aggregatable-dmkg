@@ -15,12 +15,13 @@
 //! Uses only plain group operations (no pairing), so it is generic over
 //! `C: ProjectiveCurve`.
 
+use crate::dkg::commit::commitment_at;
 use crate::dkg::{
     errors::VssError,
     pedersen::{PedersenGenerators, PedersenShare},
 };
 use ark_ec::{AffineCurve, ProjectiveCurve};
-use ark_ff::{One, PrimeField, UniformRand, Zero};
+use ark_ff::{PrimeField, UniformRand, Zero};
 use rand::Rng;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -81,18 +82,6 @@ impl<C: ProjectiveCurve> NeutralBlind<C> {
             commitment,
         }
     }
-}
-
-/// Expected commitment-at-`j`: `∏ₖ CMₖ^{ jᵏ }`.
-fn commitment_at<C: ProjectiveCurve>(commitments: &[C::Affine], j: usize) -> C {
-    let j_fr = C::ScalarField::from(j as u64);
-    let mut acc = C::zero();
-    let mut power = C::ScalarField::one();
-    for cm in commitments.iter() {
-        acc += cm.mul(power.into_repr());
-        power *= j_fr;
-    }
-    acc
 }
 
 /// Run one Neji-style disputation for the accusation `(dealer Pᵢ, complainer Pⱼ)`,
