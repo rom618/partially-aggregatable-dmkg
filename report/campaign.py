@@ -23,6 +23,8 @@ CROSSOVER_NS = {
     "kalai2022": [64, 128, 256],
     "aggregatable2025": [64, 128, 256],
 }
+LATENCY_N = 32
+LATENCY_SWEEP = [0, 50, 100, 200]
 SEED = 7
 SAMPLES = 3
 REQUIRED_COLUMN = "keygen_party_ms"
@@ -45,6 +47,8 @@ def paths(report_dir):
         "sweep_malicious": os.path.join(report_dir, "data", "sweep_malicious_n64.csv"),
         "z_fraction": os.path.join(report_dir, "data", "z_fraction_sweep.csv"),
         "crossover": os.path.join(report_dir, "crossover", "data.csv"),
+        "raw_latency": os.path.join(report_dir, "data", "raw_latency_n32.csv"),
+        "latency": os.path.join(report_dir, "data", "latency_n32.csv"),
     }
 
 
@@ -232,6 +236,14 @@ def step_crossover(args):
               CROSSOVER_LATENCY, args)
 
 
+def step_latency(args):
+    p = paths(args.report_dir)
+    runs = [("neji", LATENCY_N, "none"), ("gurkan", LATENCY_N, "none")]
+    for latency in LATENCY_SWEEP:
+        run_bench(bench_binary("bls"), args.cpu, p["raw_latency"], runs,
+                  latency, args)
+
+
 def group_runs(rows):
     groups = {}
     for r in rows:
@@ -365,6 +377,29 @@ def tidy_crossover(rows):
     return out
 
 
+def tidy_latency(rows):
+    by_latency = {}
+    for r in rows:
+        d = by_latency.setdefault(int(r["latency_ms"]), {
+            "broadcast_wall_ms": 0.0, "broadcast_rounds": 0,
+            "tree_wall_ms": 0.0, "tree_rounds": 0})
+        if r["protocol"] == "neji" and r["pattern"] == "broadcast":
+            d["broadcast_wall_ms"] += float(r["wall_ms"])
+            d["broadcast_rounds"] += int(r["rounds"])
+        if r["protocol"] == "gurkan" and r["pattern"] in ("tree", "delivery"):
+            d["tree_wall_ms"] += float(r["wall_ms"])
+            d["tree_rounds"] += int(r["rounds"])
+    out = []
+    for latency in sorted(by_latency):
+        d = by_latency[latency]
+        out.append({"latency_ms": latency,
+                    "broadcast_wall_ms": "%.1f" % d["broadcast_wall_ms"],
+                    "broadcast_rounds": d["broadcast_rounds"],
+                    "tree_wall_ms": "%.1f" % d["tree_wall_ms"],
+                    "tree_rounds": d["tree_rounds"]})
+    return out
+
+
 def write_rows(path, rows, columns):
     os.makedirs(os.path.dirname(path), exist_ok=True)
     with open(path, "w", newline="") as f:
@@ -390,6 +425,9 @@ TIDY_JOBS = [
     ("raw_crossover", "crossover", tidy_crossover,
      ["protocol", "n", "deal_ms", "verify_ms", "complaint_ms",
       "keygen_party_ms", "network_ms", "total_ms"]),
+    ("raw_latency", "latency", tidy_latency,
+     ["latency_ms", "broadcast_wall_ms", "broadcast_rounds", "tree_wall_ms",
+      "tree_rounds"]),
 ]
 
 
@@ -417,11 +455,12 @@ def step_plot(args):
         run_script(os.path.join(HERE, "crossover", "plot_crossover.py"))
     else:
         print("skip   plot_crossover (no %s)" % p["crossover"])
+    run_script(os.path.join(HERE, "paper", "make_paper.py"))
 
 
 def step_all(args):
-    for step in (step_build, step_honest, step_malicious, step_tidy,
-                 step_plot, step_crossover, step_tidy, step_plot):
+    for step in (step_build, step_honest, step_malicious, step_latency,
+                 step_tidy, step_plot, step_crossover, step_tidy, step_plot):
         step(args)
 
 
@@ -429,6 +468,7 @@ STEPS = {
     "build": step_build,
     "honest": step_honest,
     "malicious": step_malicious,
+    "latency": step_latency,
     "crossover": step_crossover,
     "tidy": step_tidy,
     "plot": step_plot,

@@ -18,7 +18,7 @@ uses each protocol's natural curve.
 One driver regenerates every CSV and figure the paper uses (stdlib plus matplotlib):
 
 ```bash
-python3 report/campaign.py all        # build, honest, malicious, tidy, plot, crossover, tidy, plot
+python3 report/campaign.py all        # build, honest, malicious, latency, tidy, plot, crossover, tidy, plot
 ```
 
 Each step can run alone and is resumable: a raw CSV row already present for a
@@ -31,9 +31,10 @@ one at a time; seed 7, 3 samples, t = n/2.
 | `build` | release builds into `target/jubjub` (default curves) and `target/bls` (`pf-bls`) | binaries |
 | `honest` | n in 8,16,32,64, all five protocols, latency 0 (`--ns` overrides) | `bench_sweep.csv` (Jubjub build), `bls/bench_sweep_bls.csv` (BLS build) |
 | `malicious` | BLS build, n=64, k in 0,2,8,16,31 per series, plus the z-fraction sweep | `data/raw_malicious_n64.csv`, `data/raw_z_fraction.csv` |
+| `latency` | BLS build, n=32: neji (broadcast) and gurkan (tree + delivery) at 0, 50, 100, 200 ms per hop (paper Table 1) | `data/raw_latency_n32.csv` |
 | `crossover` | BLS build, latency 200 ms: neji and gurkan at n in 64,96,128,192,256; kalai2022 and aggregatable2025 at 64,128,256 | `crossover/raw.csv` |
-| `tidy` | derives the tidy CSVs the plot scripts read from the raw files | `data/sweep_n.csv`, `data/agg_layer_split.csv`, `data/sweep_malicious_n64.csv`, `data/z_fraction_sweep.csv`, `crossover/data.csv` |
-| `plot` | runs `bls/plot_bls.py`, `plot_graphs.py`, `crossover/plot_crossover.py` | PNG and EPS figures |
+| `tidy` | derives the tidy CSVs the plot scripts read from the raw files | `data/sweep_n.csv`, `data/agg_layer_split.csv`, `data/sweep_malicious_n64.csv`, `data/z_fraction_sweep.csv`, `crossover/data.csv`, `data/latency_n32.csv` |
+| `plot` | runs `bls/plot_bls.py`, `plot_graphs.py`, `crossover/plot_crossover.py`, `paper/make_paper.py` | PNG and EPS figures; `paper/figures/fig01..fig10` (paper numbering, titled, 300 dpi), `paper/tables/table1..3.csv`, `paper/numbers.json` (every value the paper text quotes, plus Figure 9 totals with a 100 Mbit/s and 1 Gbit/s per-node link) |
 
 A raw file written before keygen was split (old `keygen_ms` header) is refused: move it
 aside and rerun. `python3 -m unittest report/test_campaign.py` checks the tidy logic.
