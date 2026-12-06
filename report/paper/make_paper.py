@@ -7,6 +7,7 @@ import os
 import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
+import matplotlib.ticker
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPORT = os.path.dirname(HERE)
@@ -308,72 +309,107 @@ def crossover_n(a, b):
     return None
 
 
-def bandwidth_totals(raw, mbit):
-    bps = mbit * 1e6 / 8.0
-    out = {}
-    for r in raw:
-        key = (r["protocol"], int(r["n"]))
-        n = int(r["n"])
-        d = out.setdefault(key, 0.0)
-        msgs = int(r["messages"])
+LATENCY_MS = 200
+SCENARIOS = {
+    "compute": (None, None, None),
+    "latency": (LATENCY_MS, None, "root"),
+    "bw100_tree": (LATENCY_MS, 100, "tree"),
+    "bw100_root": (LATENCY_MS, 100, "root"),
+    "bw1000_tree": (LATENCY_MS, 1000, "tree"),
+    "bw1000_root": (LATENCY_MS, 1000, "root"),
+}
+
+
+def network_ms(group, latency, mbit, delivery):
+    if latency is None:
+        return 0.0
+    per_ms = mbit * 1e6 / 8.0 / 1000.0 if mbit else None
+
+    def xfer(nbytes):
+        return nbytes / per_ms if per_ms else 0.0
+
+    total = 0.0
+    for r in group:
+        n, msgs = int(r["n"]), int(r["messages"])
         if msgs == 0:
             continue
         size = int(r["bytes"]) / msgs
         if r["pattern"] == "broadcast":
-            per_node = (n - 1) * size
-            out[key] = d + 1000.0 * per_node / bps
+            total += int(r["rounds"]) * latency + xfer((n - 1) * size)
         elif r["pattern"] == "tree":
-            out[key] = d + 1000.0 * int(r["rounds"]) * 2 * size / bps
+            total += int(r["rounds"]) * (latency + xfer(2 * size))
         elif r["pattern"] == "delivery":
-            out[key] = d + 1000.0 * (n - 1) * size / bps
+            if delivery == "root":
+                total += latency + xfer((n - 1) * size)
+            else:
+                total += math.ceil(math.log2(n)) * (latency + xfer(2 * size))
+    return total
+
+
+def scenario_totals(rows, raw):
+    compute = {}
+    for r in rows:
+        compute[(r["protocol"], int(r["n"]))] = sum(
+            float(r[c]) for c in ("deal_ms", "verify_ms", "complaint_ms", "keygen_party_ms"))
+    groups = {}
+    for r in raw:
+        groups.setdefault((r["protocol"], int(r["n"])), []).append(r)
+    out = {}
+    for name, (latency, mbit, delivery) in SCENARIOS.items():
+        per = {}
+        for key, c in compute.items():
+            per.setdefault(key[0], {})[key[1]] = c + network_ms(
+                groups.get(key, []), latency, mbit, delivery)
+        out[name] = per
     return out
 
 
 def fig09():
     rows = read(path("crossover", "data.csv"))
     raw = read(path("crossover", "raw.csv"))
-    if not rows:
+    if not rows or not raw:
         return
-    totals = {}
-    for r in rows:
-        totals.setdefault(r["protocol"], {})[int(r["n"])] = float(r["total_ms"])
-    extra = {mb: bandwidth_totals(raw, mb) for mb in (100, 1000)}
-    fig, axs = plt.subplots(1, 2, figsize=FULL)
+    sc = scenario_totals(rows, raw)
+    styles = [("bw100_tree", "-", "full", "200 ms + 100 Mbit/s"),
+              ("bw1000_tree", "--", "full", "200 ms + 1 Gbit/s"),
+              ("latency", ":", "full", "200 ms, no bandwidth cost"),
+              ("bw100_root", "none", "none", "100 Mbit/s, root sends final transcript")]
+    fig, axs = plt.subplots(1, 2, figsize=(6.8, 2.6))
     pairs = [("neji", "gurkan"), ("kalai2022", "aggregatable2025")]
     for ax, pair in zip(axs, pairs):
         ns_all = set()
         for p in pair:
-            pts = sorted(totals.get(p, {}).items())
-            if not pts:
-                continue
-            xs, ys = [n for n, _ in pts], [y / 1000.0 for _, y in pts]
-            ns_all.update(xs)
-            plot_series(ax, p, xs, ys, "%s, latency only" % p)
-            bw = [(n, (t + extra[100].get((p, n), 0.0)) / 1000.0) for n, t in pts]
-            ax.plot([n for n, _ in bw], [y for _, y in bw], color=COL[p],
-                    marker=MK[p], ls="none", mfc="none", markersize=5,
-                    label="%s, + 100 Mbit/s" % p)
+            for name, ls, fill, _ in styles:
+                if name == "bw100_root" and p not in ("gurkan", "aggregatable2025"):
+                    continue
+                pts = sorted(sc[name].get(p, {}).items())
+                if not pts:
+                    continue
+                xs, ys = [n for n, _ in pts], [y / 1000.0 for _, y in pts]
+                ns_all.update(xs)
+                ax.plot(xs, ys, color=COL[p], marker=MK[p], ls=ls, fillstyle=fill,
+                        lw=1.6 if ls == "-" else 1.1, markersize=4.5 if ls == "-" else 3.5)
         logx(ax, sorted(ns_all))
         ax.set_yscale("log")
-        ax.set_ylabel("total time (s)")
+        ax.set_ylabel("total time per participant (s)")
+        ax.yaxis.set_major_formatter(matplotlib.ticker.FuncFormatter(lambda v, _: "%g" % v))
+        ax.yaxis.set_minor_formatter(matplotlib.ticker.NullFormatter())
         ax.set_title("%s vs %s" % pair)
         grid(ax)
-        ax.legend(frameon=False, fontsize=6.5)
-    fig.tight_layout()
+    from matplotlib.lines import Line2D
+    handles = [Line2D([], [], color=COL[p], marker=MK[p], ls="-", label=p)
+               for p in ("neji", "gurkan", "kalai2022", "aggregatable2025")]
+    handles += [Line2D([], [], color="#444444", ls=ls, marker="o" if fill == "none" else None,
+                       fillstyle=fill, label=lab) for _, ls, fill, lab in styles]
+    fig.legend(handles=handles, frameon=False, ncol=4, loc="lower center", fontsize=6.5)
+    fig.tight_layout(rect=(0, 0.17, 1, 1))
     save(fig, "fig09_crossover")
-    res = {"totals_ms": {p: {str(n): round(t, 1) for n, t in sorted(v.items())}
-                         for p, v in totals.items()}}
-    for a, b in pairs:
-        res["crossover_%s_%s" % (a, b)] = crossover_n(totals.get(a, {}), totals.get(b, {}))
-    for mb, ex in extra.items():
-        with_bw = {}
-        for p, v in totals.items():
-            with_bw[p] = {n: t + ex.get((p, n), 0.0) for n, t in v.items()}
-        res["bw_%d_totals_ms" % mb] = {p: {str(n): round(t, 1) for n, t in sorted(v.items())}
-                                      for p, v in with_bw.items()}
+    res = {}
+    for name, per in sc.items():
+        res[name] = {p: {str(n): round(t, 1) for n, t in sorted(v.items())}
+                     for p, v in per.items()}
         for a, b in pairs:
-            res["bw_%d_crossover_%s_%s" % (mb, a, b)] = crossover_n(
-                with_bw.get(a, {}), with_bw.get(b, {}))
+            res["n_star_%s_%s_%s" % (name, a, b)] = crossover_n(per.get(a, {}), per.get(b, {}))
     NUMBERS["crossover"] = res
 
 
