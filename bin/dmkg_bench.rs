@@ -37,6 +37,7 @@ use aggregatable_dkg::{
     dkg::{
         aggregator::DKGAggregator,
         complaint::{run_complaint_phase, Complaint},
+        commit::commitment_at,
         config::Config,
         dealer::Dealer,
         dmkg::{
@@ -1023,15 +1024,8 @@ fn deal_btsof_z(env: &Env, malicious: bool, rng: &mut ChaCha20Rng) -> BtsofZCarr
 
 /// Receiver-side 2-generator check of the z share: g1^{sf}*h1^{sf'} == prod cm_k^{j^k}.
 fn verify_btsof_z(commitments: &[JAffine], j: usize, m_sf: JAffine, m_sf_prime: JAffine) -> bool {
-    let j_fr = JFr::from(j as u64);
     let lhs = m_sf.into_projective() + m_sf_prime.into_projective();
-    let mut rhs = J::zero();
-    let mut power = JFr::one();
-    for cm in commitments.iter() {
-        rhs += cm.mul(power.into_repr());
-        power *= j_fr;
-    }
-    lhs == rhs
+    lhs == commitment_at::<J>(commitments, j)
 }
 
 /// One dealer's full BTSOF contribution: the four-generator (x1,x2,y1,y2) carrier

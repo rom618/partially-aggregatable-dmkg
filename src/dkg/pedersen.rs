@@ -33,7 +33,7 @@
 use crate::dkg::{errors::VssError, mss::MSSPolynomial};
 use crate::signature::utils::hash::hash_to_group;
 use ark_ec::{msm::VariableBaseMSM, ProjectiveCurve};
-use ark_ff::{One, PrimeField, UniformRand};
+use ark_ff::{PrimeField, UniformRand};
 use ark_serialize::{CanonicalDeserialize, CanonicalSerialize, Read, SerializationError, Write};
 use rand::Rng;
 
@@ -218,25 +218,15 @@ impl<C: ProjectiveCurve> PedersenDistribution<C> {
         j: usize,
         share: &PedersenShare<C>,
     ) -> Result<(), VssError> {
-        let j_fr = C::ScalarField::from(j as u64);
-
-        let mut bases = vec![generators.g1, generators.h1, generators.g2, generators.h2];
-        bases.extend_from_slice(commitments);
-
-        let mut scalars = vec![
+        let bases = [generators.g1, generators.h1, generators.g2, generators.h2];
+        let scalars = [
             share.sf.into_repr(),
             share.sf_prime.into_repr(),
             share.sg.into_repr(),
             share.sg_prime.into_repr(),
         ];
-        let mut power = C::ScalarField::one();
-        for _ in 0..commitments.len() {
-            scalars.push((-power).into_repr());
-            power *= j_fr;
-        }
-
-        let product = VariableBaseMSM::multi_scalar_mul(&bases, &scalars);
-        if !product.is_zero() {
+        let lhs = VariableBaseMSM::multi_scalar_mul(&bases, &scalars);
+        if lhs != crate::dkg::commit::commitment_at::<C>(commitments, j) {
             return Err(VssError::ShareCheck(j));
         }
         Ok(())
