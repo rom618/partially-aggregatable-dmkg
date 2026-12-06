@@ -34,7 +34,9 @@ one at a time; seed 7, 3 samples, t = n/2.
 | `latency` | BLS build, n=32: neji (broadcast) and gurkan (tree + delivery) at 0, 50, 100, 200 ms per hop (paper Table 1) | `data/raw_latency_n32.csv` |
 | `crossover` | BLS build, latency 200 ms: neji and gurkan at n in 64,96,128,192,256; kalai2022 and aggregatable2025 at 64,128,256 | `crossover/raw.csv` |
 | `tidy` | derives the tidy CSVs the plot scripts read from the raw files | `data/sweep_n.csv`, `data/agg_layer_split.csv`, `data/sweep_malicious_n64.csv`, `data/z_fraction_sweep.csv`, `crossover/data.csv`, `data/latency_n32.csv` |
-| `plot` | runs `bls/plot_bls.py`, `plot_graphs.py`, `crossover/plot_crossover.py`, `paper/make_paper.py` | PNG and EPS figures; `paper/figures/fig01..fig10` (paper numbering, titled, 300 dpi), `paper/tables/table1..3.csv`, `paper/numbers.json` (every value the paper text quotes, plus Figure 9 totals with a 100 Mbit/s and 1 Gbit/s per-node link) |
+| `plot` | runs `bls/plot_bls.py`, `plot_graphs.py`, `crossover/plot_crossover.py`, `paper/make_paper.py` | PNG and EPS figures; `paper/figures/fig01..fig10` (paper numbering, titled, 300 dpi), `paper/tables/table1..3.csv`, `paper/numbers.json` (every value the paper text quotes) |
+
+Figure 9 network model (`make_paper.py`, from `crossover/raw.csv` sizes, no rerun needed): per participant, total = deal + verify + complaint + keygen + network. A broadcast round costs L + (n-1) x message / B (each node sends and receives n-1 transcripts); a tree round costs L + 2 x aggregate / B; the final delivery is either the root sending to n-1 nodes (L + (n-1) x transcript / B, as simulated) or a spread back down the tree (ceil(log2 n) rounds of L + 2 x transcript / B). Scenarios: compute only, L = 200 ms without bandwidth cost (the simulator's latency-only figure), and L = 200 ms with B = 100 Mbit/s or 1 Gbit/s for both delivery variants; `numbers.json` holds every total and the crossover n* per pair and scenario.
 
 A raw file written before keygen was split (old `keygen_ms` header) is refused: move it
 aside and rerun. `python3 -m unittest report/test_campaign.py` checks the tidy logic.
