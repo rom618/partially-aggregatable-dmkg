@@ -78,6 +78,14 @@ def logx(ax, ns=NS):
     ax.set_xlabel("participants n")
 
 
+def legend_above_data(ax, rows, ncol=2):
+    lo, hi = ax.get_ylim()
+    a, b = math.log10(lo), math.log10(hi)
+    ax.set_ylim(lo, 10 ** (a + (b - a) / (1.0 - 0.085 * rows)))
+    ax.legend(frameon=False, loc="upper left", ncol=ncol, fontsize=6.5,
+              columnspacing=1.0, handlelength=1.8)
+
+
 def grid(ax):
     ax.grid(True, which="major", ls=":", lw=0.6, color="#b0b0b0")
 
@@ -149,7 +157,7 @@ def fig02():
     ax.set_ylabel("messages per run")
     ax.set_title("Point-to-point messages (neji, btsof, kalai2022 overlap)")
     grid(ax)
-    ax.legend(frameon=False, loc="upper left")
+    legend_above_data(ax, 3)
     fig.tight_layout()
     save(fig, "fig02_messages")
 
@@ -168,7 +176,7 @@ def fig03():
     ax.set_ylabel("bytes per run")
     ax.set_title("Bytes sent (BLS12-381 G1)")
     grid(ax)
-    ax.legend(frameon=False)
+    legend_above_data(ax, 4)
     fig.tight_layout()
     save(fig, "fig03_bytes_bls")
 
@@ -203,7 +211,7 @@ def fig05():
     ax.set_ylabel("bytes per run")
     ax.set_title("Multi-key protocols: bytes sent")
     grid(ax)
-    ax.legend(frameon=False)
+    legend_above_data(ax, 2)
     fig.tight_layout()
     save(fig, "fig05_multikey_bytes_bls")
 
@@ -293,7 +301,7 @@ def fig08():
     ax.set_ylabel("verify time (ms)")
     ax.set_title("Verify per participant (BLS12-381 G1)")
     grid(ax)
-    ax.legend(frameon=False)
+    legend_above_data(ax, 3)
     fig.tight_layout()
     save(fig, "fig08_verify_bls")
 
