@@ -1,8 +1,8 @@
-series,complaints filed,|Qagg|,complaint time (ms),key reconstructed
+series,complaints filed,|Qagg|,"complaint time (ms, median of 5)",key reconstructed
 aggregatable2025 (all z),0,31,0.0,true
-aggregatable2025 (mixed),15,16,631.0,true
-aggregatable2025 (all four),31,0,1182.3,true
+aggregatable2025 (mixed),15,16,580.5,true
+aggregatable2025 (all four),31,0,1196.1,true
 gurkan,0,31,0.0,true
-btsof,31,0,1100.3,true
-kalai2022,31,0,1163.5,true
-neji,31,0,10.8,true
+btsof,31,0,1193.3,true
+kalai2022,31,0,1200.8,true
+neji,31,0,10.7,true

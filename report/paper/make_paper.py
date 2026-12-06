@@ -485,35 +485,44 @@ def table1():
 
 
 def table2():
-    rows = read(path("data", "sweep_malicious_n64.csv"))
+    rows = read(path("data", "complaints_k31_median.csv"))
     if not rows:
+        print("skip   table2 (no data/complaints_k31_median.csv)")
         return
-    k = max(int(r["num_malicious"]) for r in rows)
-    order = [("aggregatable2025_z", "aggregatable2025 (all z)"),
-             ("aggregatable2025_mixed", "aggregatable2025 (mixed)"),
-             ("aggregatable2025_xy", "aggregatable2025 (all four)"),
-             ("gurkan", "gurkan"), ("btsof", "btsof"),
-             ("kalai2022", "kalai2022"), ("neji", "neji")]
-    out = []
-    for key, label in order:
+    k = 31
+
+    def find(protocol, z=""):
         for r in rows:
-            if r["series"] == key and int(r["num_malicious"]) == k:
-                out.append([label, r["complaints"], r["faulty_count"],
-                            "%.1f" % float(r["complaint_ms"]), r["reconstructed_ok"]])
+            if r["protocol"] == protocol and r["z_count"] == z:
+                return r
+        return None
+
+    def cells(r):
+        return [r["complaints"], r["qagg_count"], r["complaint_ms_median"],
+                r["reconstructed_ok"]]
+
+    order = [("aggregatable2025 (all z)", "aggregatable2025", str(k)),
+             ("aggregatable2025 (mixed)", "aggregatable2025", str(k - k // 2)),
+             ("aggregatable2025 (all four)", "aggregatable2025", "0"),
+             ("gurkan", "gurkan", ""), ("btsof", "btsof", ""),
+             ("kalai2022", "kalai2022", ""), ("neji", "neji", "")]
+    out = [[label] + cells(find(p, z)) for label, p, z in order if find(p, z)]
     with open(os.path.join(TAB, "table2_complaints_n64.csv"), "w", newline="") as f:
         w = csv.writer(f, lineterminator="\n")
-        w.writerow(["series", "complaints filed", "|Qagg|", "complaint time (ms)",
+        w.writerow(["series", "complaints filed", "|Qagg|", "complaint time (ms, median of 5)",
                     "key reconstructed"])
         w.writerows(out)
     NUMBERS["table2"] = {"k": k, "rows": out}
-    zf = read(path("data", "z_fraction_sweep.csv"))
-    zrows = [["%d%%" % round(float(r["z_fraction"]) * 100), r["qagg_count"],
-              r["complaints_filed"], "%.1f" % float(r["complaint_ms"]),
-              r["reconstructed_ok"]] for r in zf]
+    zrows = []
+    for r in sorted((r for r in rows if r["protocol"] == "aggregatable2025"),
+                    key=lambda r: int(r["z_count"])):
+        pct = round(int(r["z_count"]) / k * 4) * 25
+        zrows.append(["%d%%" % pct, r["qagg_count"], r["complaints"],
+                      r["complaint_ms_median"], r["reconstructed_ok"]])
     with open(os.path.join(TAB, "table3_z_fraction_n64.csv"), "w", newline="") as f:
         w = csv.writer(f, lineterminator="\n")
         w.writerow(["faults in z part", "|Qagg|", "complaints filed",
-                    "complaint time (ms)", "key reconstructed"])
+                    "complaint time (ms, median of 5)", "key reconstructed"])
         w.writerows(zrows)
     NUMBERS["z_fraction"] = zrows
 
