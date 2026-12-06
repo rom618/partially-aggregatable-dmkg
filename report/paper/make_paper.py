@@ -309,9 +309,10 @@ def crossover_n(a, b):
     return None
 
 
-LATENCY_MS = 200
+LATENCY_MS = 50
 SCENARIOS = {
     "compute": (None, None, None),
+    "latency200": (200, None, "root"),
     "latency": (LATENCY_MS, None, "root"),
     "bw100_tree": (LATENCY_MS, 100, "tree"),
     "bw100_root": (LATENCY_MS, 100, "root"),
@@ -370,9 +371,9 @@ def fig09():
     if not rows or not raw:
         return
     sc = scenario_totals(rows, raw)
-    styles = [("bw100_tree", "-", "full", "200 ms + 100 Mbit/s"),
-              ("bw1000_tree", "--", "full", "200 ms + 1 Gbit/s"),
-              ("latency", ":", "full", "200 ms, no bandwidth cost"),
+    styles = [("bw100_tree", "-", "full", "50 ms + 100 Mbit/s"),
+              ("bw1000_tree", "--", "full", "50 ms + 1 Gbit/s"),
+              ("latency", ":", "full", "50 ms, no bandwidth cost"),
               ("bw100_root", "none", "none", "100 Mbit/s, root sends final transcript")]
     fig, axs = plt.subplots(1, 2, figsize=(6.8, 2.6))
     pairs = [("neji", "gurkan"), ("kalai2022", "aggregatable2025")]
