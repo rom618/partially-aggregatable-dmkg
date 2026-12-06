@@ -24,7 +24,7 @@
 use crate::dkg::{errors::VssError, pedersen::PedersenGenerators, pedersen::PedersenShare};
 use crate::signature::utils::hash::hash_to_group;
 use ark_ec::{AffineCurve, ProjectiveCurve};
-use ark_ff::{One, PrimeField, UniformRand};
+use ark_ff::{PrimeField, UniformRand};
 use ark_serialize::{CanonicalDeserialize, CanonicalSerialize, Read, SerializationError, Write};
 use rand::Rng;
 
@@ -153,20 +153,12 @@ impl<C: ProjectiveCurve> RecoveredShareMessages<C> {
     /// g1^{sf}·h1^{sf'}·g2^{sg}·h2^{sg'}  ==  ∏_{k} CMₖ^{ jᵏ }
     /// ```
     pub fn verify(&self, commitments: &[C::Affine], j: usize) -> Result<(), VssError> {
-        let j_fr = C::ScalarField::from(j as u64);
         let lhs = self.m_sf.into_projective()
             + self.m_sf_prime.into_projective()
             + self.m_sg.into_projective()
             + self.m_sg_prime.into_projective();
 
-        let mut rhs = C::zero();
-        let mut power = C::ScalarField::one();
-        for cm in commitments.iter() {
-            rhs += cm.mul(power.into_repr());
-            power *= j_fr;
-        }
-
-        if lhs == rhs {
+        if lhs == crate::dkg::commit::commitment_at::<C>(commitments, j) {
             Ok(())
         } else {
             Err(VssError::ShareCheck(j))
