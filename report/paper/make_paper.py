@@ -477,8 +477,15 @@ def table2():
         w.writerows(out)
     NUMBERS["table2"] = {"k": k, "rows": out}
     zf = read(path("data", "z_fraction_sweep.csv"))
-    NUMBERS["z_fraction"] = [[r["z_fraction"], r["complaints_filed"], r["qagg_count"],
-                              "%.1f" % float(r["complaint_ms"])] for r in zf]
+    zrows = [["%d%%" % round(float(r["z_fraction"]) * 100), r["qagg_count"],
+              r["complaints_filed"], "%.1f" % float(r["complaint_ms"]),
+              r["reconstructed_ok"]] for r in zf]
+    with open(os.path.join(TAB, "table3_z_fraction_n64.csv"), "w", newline="") as f:
+        w = csv.writer(f, lineterminator="\n")
+        w.writerow(["faults in z part", "|Qagg|", "complaints filed",
+                    "complaint time (ms)", "key reconstructed"])
+        w.writerows(zrows)
+    NUMBERS["z_fraction"] = zrows
 
 
 def table3():
@@ -496,7 +503,7 @@ def table3():
         out.append([p, keys[p], "%.0f" % v if v is not None else "",
                     "n^%.1f" % slope(bx, by) if bx else "",
                     "%d" % at(mx, my, 64) if mx else "", handling[p]])
-    with open(os.path.join(TAB, "table3_summary_n64.csv"), "w", newline="") as f:
+    with open(os.path.join(TAB, "table4_summary_n64.csv"), "w", newline="") as f:
         w = csv.writer(f, lineterminator="\n")
         w.writerow(["protocol", "keys", "verify (ms)", "bytes", "messages",
                     "fault handling"])
