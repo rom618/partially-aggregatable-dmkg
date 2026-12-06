@@ -1,6 +1,6 @@
-faults in z part,|Qagg|,complaints filed,complaint time (ms),key reconstructed
-0%,0,31,1275.2,true
-25%,8,23,943.9,true
-50%,16,15,598.1,true
-75%,23,8,311.9,true
+faults in z part,|Qagg|,complaints filed,"complaint time (ms, median of 5)",key reconstructed
+0%,0,31,1196.1,true
+25%,8,23,888.6,true
+50%,16,15,580.5,true
+75%,23,8,308.8,true
 100%,31,0,0.0,true
