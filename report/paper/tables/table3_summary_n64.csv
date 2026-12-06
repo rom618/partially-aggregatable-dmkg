@@ -1,0 +1,6 @@
+protocol,keys,verify (ms),bytes,messages,fault handling
+neji,single,15,n^3.0,4032,disputation
+gurkan,single,247,n^2.0,126,public (Qagg)
+btsof,multi,67,n^3.0,4032,disputation
+kalai2022,multi,92,n^3.0,4032,disputation
+aggregatable2025,multi,292,n^3.0,4158,Qagg + disputation

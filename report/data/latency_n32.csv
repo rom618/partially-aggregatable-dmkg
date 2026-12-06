@@ -1,0 +1,5 @@
+latency_ms,broadcast_wall_ms,broadcast_rounds,tree_wall_ms,tree_rounds
+0,2.0,1,6.7,6
+50,52.0,1,307.2,6
+100,102.0,1,606.3,6
+200,202.1,1,1207.1,6
