@@ -20,8 +20,8 @@ CROSSOVER_LATENCY = 200
 CROSSOVER_NS = {
     "neji": [64, 96, 128, 192, 256],
     "gurkan": [64, 96, 128, 192, 256],
-    "kalai2022": [64, 128, 256],
-    "aggregatable2025": [64, 128, 256],
+    "kalai2022": [64, 128, 192, 256],
+    "aggregatable2025": [64, 128, 192, 256],
 }
 LATENCY_N = 32
 LATENCY_SWEEP = [0, 50, 100, 200]
