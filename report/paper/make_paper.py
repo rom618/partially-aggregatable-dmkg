@@ -311,17 +311,31 @@ def crossover_n(a, b):
 
 LATENCY_MS = 50
 SCENARIOS = {
-    "compute": (None, None, None),
-    "latency200": (200, None, "root"),
-    "latency": (LATENCY_MS, None, "root"),
-    "bw100_tree": (LATENCY_MS, 100, "tree"),
-    "bw100_root": (LATENCY_MS, 100, "root"),
-    "bw1000_tree": (LATENCY_MS, 1000, "tree"),
-    "bw1000_root": (LATENCY_MS, 1000, "root"),
+    "compute": (None, None, None, None),
+    "latency200": (200, None, "root", None),
+    "latency": (LATENCY_MS, None, "root", None),
+    "bw100_tree": (LATENCY_MS, 100, "tree", None),
+    "bw100_root": (LATENCY_MS, 100, "root", None),
+    "bw1000_tree": (LATENCY_MS, 1000, "tree", None),
+    "bw1000_root": (LATENCY_MS, 1000, "root", None),
+    "latency_rbc": (LATENCY_MS, None, "tree", "coded"),
+    "bw100_tree_rbc": (LATENCY_MS, 100, "tree", "coded"),
+    "bw1000_tree_rbc": (LATENCY_MS, 1000, "tree", "coded"),
+    "bw100_tree_bracha": (LATENCY_MS, 100, "tree", "bracha"),
 }
+HASH_BYTES = 32
+RBC_EXTRA_ROUNDS = 2
 
 
-def network_ms(group, latency, mbit, delivery):
+def rbc_echo_bytes(n, size, rbc):
+    if rbc == "bracha":
+        return (n - 1) * (size + HASH_BYTES)
+    f = (n - 1) // 3
+    proof = HASH_BYTES * math.ceil(math.log2(n))
+    return (n - 1) * (size / (f + 1) + proof + HASH_BYTES)
+
+
+def network_ms(group, latency, mbit, delivery, rbc=None):
     if latency is None:
         return 0.0
     per_ms = mbit * 1e6 / 8.0 / 1000.0 if mbit else None
@@ -335,15 +349,22 @@ def network_ms(group, latency, mbit, delivery):
         if msgs == 0:
             continue
         size = int(r["bytes"]) / msgs
+        rounds = int(r["rounds"])
         if r["pattern"] == "broadcast":
-            total += int(r["rounds"]) * latency + xfer((n - 1) * size)
+            total += rounds * latency + xfer((n - 1) * size)
+            if rbc:
+                instances = msgs / (n - 1)
+                total += rounds * RBC_EXTRA_ROUNDS * latency
+                total += xfer(instances * rbc_echo_bytes(n, size, rbc))
         elif r["pattern"] == "tree":
-            total += int(r["rounds"]) * (latency + xfer(2 * size))
+            total += rounds * (latency + xfer(2 * size))
         elif r["pattern"] == "delivery":
             if delivery == "root":
                 total += latency + xfer((n - 1) * size)
             else:
                 total += math.ceil(math.log2(n)) * (latency + xfer(2 * size))
+            if rbc:
+                total += RBC_EXTRA_ROUNDS * latency + xfer(rbc_echo_bytes(n, size, rbc))
     return total
 
 
@@ -356,11 +377,11 @@ def scenario_totals(rows, raw):
     for r in raw:
         groups.setdefault((r["protocol"], int(r["n"])), []).append(r)
     out = {}
-    for name, (latency, mbit, delivery) in SCENARIOS.items():
+    for name, (latency, mbit, delivery, rbc) in SCENARIOS.items():
         per = {}
         for key, c in compute.items():
             per.setdefault(key[0], {})[key[1]] = c + network_ms(
-                groups.get(key, []), latency, mbit, delivery)
+                groups.get(key, []), latency, mbit, delivery, rbc)
         out[name] = per
     return out
 
@@ -511,10 +532,11 @@ def table3():
     NUMBERS["table3"] = out
 
 
-for step in (fig01, fig02, fig03, fig04, fig05, fig06, fig07, fig08, fig09, fig10,
-             table1, table2, table3):
-    step()
+if __name__ == "__main__":
+    for step in (fig01, fig02, fig03, fig04, fig05, fig06, fig07, fig08, fig09, fig10,
+                 table1, table2, table3):
+        step()
 
-with open(os.path.join(HERE, "numbers.json"), "w") as f:
-    json.dump(NUMBERS, f, indent=1, sort_keys=True)
-print("wrote %s" % os.path.join(HERE, "numbers.json"))
+    with open(os.path.join(HERE, "numbers.json"), "w") as f:
+        json.dump(NUMBERS, f, indent=1, sort_keys=True)
+    print("wrote %s" % os.path.join(HERE, "numbers.json"))
